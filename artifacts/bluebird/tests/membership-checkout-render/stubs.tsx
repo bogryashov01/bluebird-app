@@ -6,8 +6,12 @@ import { View, Text } from 'react-native';
 declare global {
   interface Window {
     __checkoutCalls: Record<string, number>;
+    __navigations: string[];
+    __checkoutScenario?: { mode: 'upgrade' | 'purchase'; tier?: 'base' | 'plus' };
   }
 }
+window.__navigations = [];
+const scenario = window.__checkoutScenario ?? { mode: 'upgrade' };
 
 window.__checkoutCalls = { getMe: 0, getMembership: 0, getMembershipActivationAttempt: 0 };
 const count = (name: string) => {
@@ -15,8 +19,21 @@ const count = (name: string) => {
 };
 
 // expo-router
-export const router = { push() {}, replace() {}, back() {} };
-const params = { mode: 'upgrade' };
+// Records every navigation so tests can prove the screen never leaves on its own.
+const record = (method: string) => (target?: unknown) => {
+  window.__navigations.push(`${method}:${typeof target === 'string' ? target : JSON.stringify(target ?? null)}`);
+};
+export const router = {
+  push: record('push'),
+  replace: record('replace'),
+  back: record('back'),
+  navigate: record('navigate'),
+  dismiss: record('dismiss'),
+  canGoBack: () => true,
+};
+const params = scenario.mode === 'purchase'
+  ? { mode: 'purchase', ...(scenario.tier ? { tier: scenario.tier } : {}) }
+  : { mode: 'upgrade' };
 export function useLocalSearchParams() {
   return params;
 }
@@ -33,7 +50,7 @@ export function useAuth() {
 }
 
 // @/hooks/useColors
-const colors = new Proxy({}, { get: () => '#123456' });
+const colors = new Proxy({}, { get: (_target, key) => (key === 'primary' ? '#0000ff' : '#123456') });
 export function useColors() {
   return colors;
 }
@@ -99,7 +116,16 @@ export function getMainBluebirdApiConfigurationOrNull() {
 }
 
 // @/lib/mainBluebirdApi
-const baseMembership = {
+const baseMembership = scenario.mode === 'purchase' ? {
+  // Expired former member (Production shape): purchase checkout.
+  isMember: false,
+  tier: 'base',
+  status: 'expired',
+  paymentStatus: 'none',
+  cancelAtPeriodEnd: false,
+  currentPeriodEnd: '2026-11-29T00:00:00.000Z',
+  recentEvents: [],
+} : {
   isMember: true,
   tier: 'base',
   status: 'active',
@@ -113,14 +139,17 @@ export function createMainBluebirdApiIntegration() {
     authenticated: {
       async getMe() {
         count('getMe');
+        // /api/me can still report the last tier after expiry.
         return { isAuthenticated: true, isMember: true, memberTier: 'base' };
       },
       async getMembership() {
         count('getMembership');
         return baseMembership;
       },
-      async getMembershipActivationAttempt() {
+      async getMembershipActivationAttempt(attemptId: string) {
         count('getMembershipActivationAttempt');
+        // A seeded attempt the server still reports as created (nothing paid).
+        if (attemptId === '00000000-0000-4000-8000-000000000000') return { attemptId, status: 'created' };
         throw new Error('no attempt');
       },
     },

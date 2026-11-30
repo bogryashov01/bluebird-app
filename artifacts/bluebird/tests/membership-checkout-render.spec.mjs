@@ -42,7 +42,7 @@ async function buildBundle() {
     resolveExtensions: ['.web.tsx', '.web.ts', '.tsx', '.ts', '.web.js', '.js', '.jsx', '.mjs', '.json'],
     alias: {
       'react-native': 'react-native-web',
-      'expo-secure-store': resolve(projectRoot, 'scripts/expo-secure-store.stub.mjs'),
+      'expo-secure-store': resolve(here, 'membership-checkout-render/secure-store.tsx'),
       'expo-web-browser': resolve(projectRoot, 'scripts/expo-web-browser.stub.mjs'),
     },
     define: {
@@ -106,6 +106,71 @@ test('Base-to-Plus checkout renders without an update loop or repeated membershi
     assert.ok(after.getMembership >= 1 && after.getMembership <= 3, `getMembership calls: ${after.getMembership}`);
     assert.ok(after.getMe <= 2, `getMe calls: ${after.getMe}`);
     assert.deepEqual(after, before, 'no further API reads once the screen settled');
+  } finally {
+    await browser.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Regression: the membership flow must keep the user where they are. Membership
+// refreshes (foreground returns) and async responses never navigate, so a
+// non-member who came from Join the Flight is not sent back to Flight Details.
+test('membership checkout never navigates on its own during refreshes and foreground returns', { timeout: 180_000 }, async () => {
+  const bundle = await buildBundle();
+  const dir = mkdtempSync(join(tmpdir(), 'bb-checkout-nav-'));
+  const browser = await chromium.launch(
+    process.env.BLUEBIRD_CHROMIUM_PATH ? { executablePath: process.env.BLUEBIRD_CHROMIUM_PATH } : {},
+  );
+  try {
+    writeFileSync(join(dir, 'bundle.js'), bundle);
+    for (const scenario of [
+      { mode: 'purchase', tier: 'base', heading: 'Become a member' },
+      { mode: 'purchase', tier: 'plus', heading: 'Become a member' },
+      { mode: 'upgrade', heading: 'Move from Base to Plus' },
+    ]) {
+      const name = `${scenario.mode}-${scenario.tier ?? 'plus'}.html`;
+      writeFileSync(join(dir, name), `<!doctype html><html><body><div id="root"></div><script>window.__checkoutScenario=${JSON.stringify({ mode: scenario.mode, tier: scenario.tier })};window.__seedAttempt=${JSON.stringify({ targetTier: scenario.tier ?? 'plus', operation: scenario.mode })};</script><script src="bundle.js"></script></body></html>`);
+      const page = await browser.newPage();
+      const errors = [];
+      page.on('pageerror', (error) => errors.push(String(error)));
+      page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+      await page.route('**/*', (route) => (route.request().url().startsWith('file:') ? route.continue() : route.abort()));
+      await page.goto(`file://${join(dir, name)}`);
+      await page.getByText(scenario.heading).waitFor({ timeout: 15_000 });
+      const readsBefore = await page.evaluate(() => window.__checkoutCalls.getMembership);
+
+      // Background and foreground the app several times; each return refreshes membership.
+      for (let cycle = 0; cycle < 4; cycle += 1) {
+        await page.evaluate((hidden) => {
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+          document.dispatchEvent(new Event('visibilitychange'));
+        }, true);
+        await page.waitForTimeout(300);
+        await page.evaluate((hidden) => {
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+          document.dispatchEvent(new Event('visibilitychange'));
+        }, false);
+        await page.waitForTimeout(700);
+      }
+      // Stay on the screen; nothing may navigate.
+      await page.waitForTimeout(4000);
+
+      const navigations = await page.evaluate(() => window.__navigations);
+      const readsAfter = await page.evaluate(() => window.__checkoutCalls.getMembership);
+      assert.deepEqual(navigations, [], `${name}: unexpected navigation ${JSON.stringify(navigations)}`);
+      assert.ok(readsAfter > readsBefore, `${name}: foreground returns refresh membership`);
+      assert.equal(errors.filter((text) => /Maximum update depth/i.test(text)).length, 0);
+      // Still in the membership flow with the chosen plan.
+      assert.equal(await page.getByText(scenario.heading).count(), 1);
+      if (scenario.tier) {
+        // The selected plan card uses the primary colour for its border.
+        const border = (tier) => page.locator(`[data-testid="membership-checkout-plan-${tier}"]`).evaluate((el) => getComputedStyle(el).borderTopColor);
+        const other = scenario.tier === 'base' ? 'plus' : 'base';
+        assert.equal(await border(scenario.tier), 'rgb(0, 0, 255)', `${name}: ${scenario.tier} stays selected`);
+        assert.notEqual(await border(other), 'rgb(0, 0, 255)', `${name}: ${other} is not selected`);
+      }
+      await page.close();
+    }
   } finally {
     await browser.close();
     rmSync(dir, { recursive: true, force: true });
