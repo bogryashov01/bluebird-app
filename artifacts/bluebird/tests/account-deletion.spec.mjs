@@ -801,3 +801,93 @@ test('Delete Account screen memoizes API config so eligibility load cannot updat
   );
   assert.doesNotMatch(screen, /\}, \[configuration, mutationEnabled\]\)/);
 });
+
+test('second_factor reverification without a second factor follows Clerk and prepares the first-factor SMS', async () => {
+  // Production response for a password-capable user with only a verified phone.
+  const calls = [];
+  const session = {
+    async startVerification(params) {
+      calls.push(['start', params]);
+      return {
+        status: 'needs_first_factor',
+        level: 'first_factor',
+        supportedFirstFactors: [
+          { strategy: 'password' },
+          { strategy: 'phone_code', phoneNumberId: 'idn_phone', safeIdentifier: '+1••••3090' },
+          { strategy: 'reset_password_email_code' },
+        ],
+        supportedSecondFactors: [],
+      };
+    },
+    async prepareFirstFactorVerification(params) {
+      calls.push(['prepare-first', params]);
+      return { status: 'needs_first_factor' };
+    },
+    async attemptFirstFactorVerification() {
+      throw new Error('not used');
+    },
+    async prepareSecondFactorVerification(params) {
+      calls.push(['prepare-second', params]);
+      return { status: 'needs_second_factor' };
+    },
+  };
+  const prepared = await prepareAccountDeletionPhoneReverification({ session, level: 'second_factor' });
+  assert.deepEqual(prepared, {
+    kind: 'prepared',
+    stage: 'first_factor',
+    phoneNumberId: 'idn_phone',
+    safeIdentifier: '+1••••3090',
+  });
+  assert.deepEqual(calls, [
+    ['start', { level: 'second_factor' }],
+    ['prepare-first', { strategy: 'phone_code', phoneNumberId: 'idn_phone' }],
+  ]);
+});
+
+test('a real needs_second_factor response still prepares the second-factor SMS', async () => {
+  const calls = [];
+  const session = {
+    async startVerification(params) {
+      calls.push(['start', params]);
+      return {
+        status: 'needs_second_factor',
+        supportedSecondFactors: [{ strategy: 'phone_code', phoneNumberId: 'idn_2fa', safeIdentifier: '+1••••0100' }],
+      };
+    },
+    async prepareFirstFactorVerification() { throw new Error('not used'); },
+    async attemptFirstFactorVerification() { throw new Error('not used'); },
+    async prepareSecondFactorVerification(params) {
+      calls.push(['prepare-second', params]);
+      return { status: 'needs_second_factor' };
+    },
+  };
+  const prepared = await prepareAccountDeletionPhoneReverification({ session, level: 'second_factor' });
+  assert.equal(prepared.kind, 'prepared');
+  assert.equal(prepared.stage, 'second_factor');
+  assert.deepEqual(calls.map(([name]) => name), ['start', 'prepare-second']);
+
+  // A failed prepare is reported, never treated as a sent code.
+  const failing = { ...session, async prepareSecondFactorVerification() { throw new Error('rate limited'); } };
+  assert.deepEqual(
+    await prepareAccountDeletionPhoneReverification({ session: failing, level: 'second_factor' }),
+    { kind: 'unavailable', reason: 'prepare_failed' },
+  );
+});
+
+test('the reverification modal prepares once per challenge and claims a sent code only after Clerk confirms', () => {
+  const modal = readFileSync(
+    resolve(projectRoot, 'components/AccountDeletionPhoneReverificationModal.tsx'),
+    'utf8',
+  );
+  // Clerk replaces the session object after startVerification; depending on it
+  // restarted the prepare in a loop and never sent the SMS.
+  assert.match(modal, /\}, \[visible, challenge\]\);/);
+  assert.doesNotMatch(modal, /\}, \[visible, challenge, session/);
+  assert.match(modal, /session: sessionRef\.current,\s*level: activeChallenge\.level/);
+  // "We sent" copy, code entry, and submit depend on Clerk's confirmed prepare.
+  assert.match(modal, /setStage\(prepared\.stage\);\s*setSafeIdentifier\(prepared\.safeIdentifier\);\s*setCodeSent\(true\);/);
+  assert.match(modal, /codeSent\s*\?\s*`[^`]*we sent/);
+  assert.match(modal, /Sending a code to your phone…/);
+  assert.match(modal, /editable=\{!busy && codeSent\}/);
+  assert.match(modal, /disabled=\{busy \|\| !codeSent\}/);
+});

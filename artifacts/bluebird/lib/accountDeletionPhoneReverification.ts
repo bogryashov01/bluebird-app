@@ -122,7 +122,10 @@ export async function prepareAccountDeletionPhoneReverification(input: {
 
   if (verification.status === 'complete') return { kind: 'complete' };
 
-  if (verification.status === 'needs_second_factor' || level === 'second_factor') {
+  // Follow Clerk's returned status, not the requested level. Clerk downgrades a
+  // second_factor request to needs_first_factor when the user has no second
+  // factor, and then offers phone_code as a first factor.
+  if (verification.status === 'needs_second_factor') {
     const second = asPhoneFactor(verification.supportedSecondFactors);
     if (!second || !input.session.prepareSecondFactorVerification) {
       return { kind: 'unavailable', reason: 'no_phone_factor' };

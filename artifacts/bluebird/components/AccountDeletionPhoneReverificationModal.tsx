@@ -46,9 +46,17 @@ export function AccountDeletionPhoneReverificationModal({
   const [stage, setStage] = useState<'first_factor' | 'second_factor'>('first_factor');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // True only after Clerk confirmed the SMS challenge was prepared.
+  const [codeSent, setCodeSent] = useState(false);
   const preparingRef = useRef(false);
   const onDismissedRef = useRef(onDismissed);
   onDismissedRef.current = onDismissed;
+  // Clerk replaces the session object whenever verification state changes,
+  // including after startVerification. Reading it through a ref keeps one
+  // prepare per challenge instead of restarting (and re-calling Clerk) on
+  // every session update.
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
 
   useEffect(() => {
     if (!visible || !challenge) return;
@@ -57,12 +65,13 @@ export function AccountDeletionPhoneReverificationModal({
     setCode('');
     setError(null);
     setSafeIdentifier(null);
+    setCodeSent(false);
     setBusy(true);
     const activeChallenge = challenge;
 
     void (async () => {
       const prepared = await prepareAccountDeletionPhoneReverification({
-        session,
+        session: sessionRef.current,
         level: activeChallenge.level,
       });
       if (cancelled) return;
@@ -83,15 +92,16 @@ export function AccountDeletionPhoneReverificationModal({
       }
       setStage(prepared.stage);
       setSafeIdentifier(prepared.safeIdentifier);
+      setCodeSent(true);
     })();
 
     return () => {
       cancelled = true;
       preparingRef.current = false;
     };
-    // Parent passes a fresh onDismissed each render. Depending on it restarts
-    // SMS prepare and can complete reverification twice.
-  }, [visible, challenge, session]);
+    // Parent passes a fresh onDismissed each render, and Clerk a fresh session
+    // object on every update. Depending on either restarts SMS prepare.
+  }, [visible, challenge]);
 
   const closeCancelled = () => {
     if (busy && preparingRef.current) return;
@@ -100,7 +110,7 @@ export function AccountDeletionPhoneReverificationModal({
   };
 
   const submitCode = async () => {
-    if (!challenge || busy) return;
+    if (!challenge || busy || !codeSent) return;
     const digits = code.replace(/\D/g, '').slice(0, 8);
     if (digits.length < 4) {
       setError('Enter the SMS code we sent to your phone.');
@@ -109,7 +119,7 @@ export function AccountDeletionPhoneReverificationModal({
     setBusy(true);
     setError(null);
     const result = await attemptAccountDeletionPhoneReverification({
-      session,
+      session: sessionRef.current,
       stage,
       code: digits,
     });
@@ -147,9 +157,12 @@ export function AccountDeletionPhoneReverificationModal({
           testID="delete-account-reverify-modal"
         >
           <Text style={[styles.title, { color: colors.textOnSurface }]}>Confirm it is you</Text>
-          <Text style={[styles.body, { color: colors.mutedForegroundLight }]}>
-            Account deletion requires a fresh phone verification. Enter the SMS code we send
-            {safeIdentifier ? ` to ${safeIdentifier}` : ' to your phone'}.
+          <Text style={[styles.body, { color: colors.mutedForegroundLight }]} testID="delete-account-reverify-status">
+            {codeSent
+              ? `Account deletion requires a fresh phone verification. Enter the SMS code we sent ${safeIdentifier ? `to ${safeIdentifier}` : 'to your phone'}.`
+              : error
+                ? 'Account deletion requires a fresh phone verification.'
+                : 'Account deletion requires a fresh phone verification. Sending a code to your phone…'}
           </Text>
 
           <Text style={[styles.label, { color: colors.mutedForegroundLight }]}>SMS verification code</Text>
@@ -158,7 +171,7 @@ export function AccountDeletionPhoneReverificationModal({
             accessibilityLabel="SMS verification code"
             autoComplete="one-time-code"
             autoCapitalize="none"
-            editable={!busy}
+            editable={!busy && codeSent}
             keyboardType="number-pad"
             maxLength={8}
             onChangeText={(value) => {
@@ -190,7 +203,7 @@ export function AccountDeletionPhoneReverificationModal({
           <TouchableOpacity
             testID="delete-account-reverify-submit"
             accessibilityRole="button"
-            disabled={busy}
+            disabled={busy || !codeSent}
             onPress={() => { void submitCode(); }}
             style={[
               styles.primary,
