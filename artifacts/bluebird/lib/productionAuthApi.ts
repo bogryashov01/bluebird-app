@@ -195,6 +195,15 @@ export type ProductionPhoneVerifiedProfile = Omit<ProductionUserProfile, 'upgrad
   updatedAt: Nullable<string>;
 };
 
+/**
+ * The UserProfile projection returned by PUT /api/me/profile. Production omits
+ * upgradeCreditBalances here and returns null phone fields even when a verified
+ * phone is stored, so balances and phone must be read from GET /api/me/profile.
+ */
+export type ProductionProfileWriteProjection = Omit<ProductionUserProfile, 'upgradeCreditBalances'> & {
+  upgradeCreditBalances?: ProductionUpgradeCreditBalances;
+};
+
 export interface UpdateProductionUserProfileRequest {
   firstName: string;
   lastName: string;
@@ -893,7 +902,9 @@ function parseCreditBalances(value: unknown, field: string): ProductionUpgradeCr
   };
 }
 
-function parseProfileShape(value: unknown, field: string, verifiedPhoneProjection: boolean): ProductionUserProfile | ProductionPhoneVerifiedProfile {
+type ProfileProjection = 'profile' | 'phone_verified' | 'write';
+
+function parseProfileShape(value: unknown, field: string, projection: ProfileProjection): ProductionUserProfile | ProductionPhoneVerifiedProfile | ProductionProfileWriteProjection {
   const raw = objectValue(value, field);
   const gender = nullableEnum(raw.gender, ['male', 'female'] as const, `${field}.gender`);
   const signupChannel = nullableEnum(raw.signupChannel, ['phone', 'email'] as const, `${field}.signupChannel`);
@@ -927,18 +938,25 @@ function parseProfileShape(value: unknown, field: string, verifiedPhoneProjectio
     }),
     ...readAllowIncomingConnectionRequests(raw, field),
   } as ProductionUserProfile;
-  if (verifiedPhoneProjection) {
+  if (projection === 'phone_verified') {
     profile.updatedAt = nullable(raw.updatedAt, `${field}.updatedAt`, stringValue);
     return profile as ProductionPhoneVerifiedProfile;
   }
-  profile.upgradeCreditBalances = parseCreditBalances(raw.upgradeCreditBalances, `${field}.upgradeCreditBalances`);
+  if (projection === 'write') {
+    // PUT /api/me/profile omits balances. When present they must still be valid.
+    if (raw.upgradeCreditBalances !== undefined) {
+      profile.upgradeCreditBalances = parseCreditBalances(raw.upgradeCreditBalances, `${field}.upgradeCreditBalances`);
+    }
+  } else {
+    profile.upgradeCreditBalances = parseCreditBalances(raw.upgradeCreditBalances, `${field}.upgradeCreditBalances`);
+  }
   const updatedAt = optional(raw, 'updatedAt', field, (item, path) => nullable(item, path, stringValue));
   if (updatedAt !== undefined) profile.updatedAt = updatedAt;
   return profile;
 }
 
 function parseProfile(value: unknown): ProductionUserProfile {
-  return parseProfileShape(value, 'profile', false) as ProductionUserProfile;
+  return parseProfileShape(value, 'profile', 'profile') as ProductionUserProfile;
 }
 
 /**
@@ -947,7 +965,7 @@ function parseProfile(value: unknown): ProductionUserProfile {
  * valid ProductionUserProfile. GET /api/me/profile remains strict. A profile
  * PUT may return either the CurrentUser projection or the updated UserProfile.
  */
-export type ProductionProfileUpdateResult = ProductionCurrentUser | ProductionUserProfile;
+export type ProductionProfileUpdateResult = ProductionCurrentUser | ProductionProfileWriteProjection;
 
 function parseProfileUpdateResponse(value: unknown): ProductionProfileUpdateResult {
   if (
@@ -958,7 +976,7 @@ function parseProfileUpdateResponse(value: unknown): ProductionProfileUpdateResu
   ) {
     return parseCurrentUser(value);
   }
-  return parseProfile(value);
+  return parseProfileShape(value, 'profile', 'write') as ProductionProfileWriteProjection;
 }
 export function parseProfileDiagnosticSummary(value: unknown): ProductionProfileDiagnosticSummary {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -1050,7 +1068,7 @@ export function parseProfileDiagnosticSummary(value: unknown): ProductionProfile
 }
 
 function parsePhoneVerifiedProfile(value: unknown): ProductionPhoneVerifiedProfile {
-  return parseProfileShape(value, 'phoneVerification.profile', true) as ProductionPhoneVerifiedProfile;
+  return parseProfileShape(value, 'phoneVerification.profile', 'phone_verified') as ProductionPhoneVerifiedProfile;
 }
 
 function validateProfileUpdate(data: UpdateProductionUserProfileRequest): void {

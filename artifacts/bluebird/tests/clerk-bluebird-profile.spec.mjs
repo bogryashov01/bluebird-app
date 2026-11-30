@@ -789,7 +789,7 @@ test("registration has three explicit steps and keeps personal information draft
   assert.ok(reviewSource.includes("registration-airport-details-error"));
   assert.ok(reviewSource.includes("setClerkVerifiedRegistrationCompletion"));
   assert.ok(reviewSource.includes("check.emailMissing"));
-  assert.ok(reviewSource.includes("still reports that your email is missing"));
+  assert.ok(reviewSource.includes("Bluebird still needs your email"));
   assert.ok(reviewSource.includes("__DEV__"));
   assert.ok(reviewSource.includes("configuration?.environment === 'development'"));
   assert.ok(reviewSource.includes('testID="diagnose-saved-profile"'));
@@ -1283,7 +1283,7 @@ test("registration sends one explicit update and continues only when authenticat
   assert.equal(saved.currentUser.isAuthenticated, true);
   assert.equal(saved.currentUser.isProfileComplete, true);
   assert.equal(saved.updatedCurrentUser.firstName, "Avery");
-  assert.equal(saved.weightSaved, false, "CurrentUser does not confirm profile weight");
+  assert.equal(saved.weightSaved, false, "CurrentUser has no weight and the strict profile read returned none");
   assert.deepEqual(saved.diagnostic, {
     writeEndpoint: "/api/me/profile",
     writeHttpStatus: 200,
@@ -1299,8 +1299,98 @@ test("registration sends one explicit update and continues only when authenticat
   assert.deepEqual(api.calls.map(({ method, path }) => `${method} ${path}`), [
     "PUT /me/profile",
     "GET /me",
+    "GET /me/profile",
   ]);
   assert.deepEqual(api.calls[0].data, request);
+});
+
+const registrationRequest = {
+  firstName: "Avery",
+  lastName: "Passenger",
+  dob: "1985-04-03",
+  gender: "female",
+  homeAirportCode: "SFO",
+  favoriteCityKeys: ["san-francisco"],
+  weightLbs: 142,
+};
+
+// Production PUT /api/me/profile shape for a new non-member: no balances and
+// null phone fields, even though GET /api/me/profile returns both.
+function productionWriteProjection(overrides = {}) {
+  const { upgradeCreditBalances, ...rest } = profile;
+  return {
+    ...rest,
+    firstName: "Avery",
+    isComplete: true,
+    phoneE164: null,
+    phoneCountry: null,
+    phoneVerifiedAt: null,
+    weightLbs: 142,
+    updatedAt: "2026-11-30T12:00:00.000Z",
+    ...overrides,
+  };
+}
+
+test("new non-member registration accepts the Production profile write projection without balances", async () => {
+  const api = fakeApi({ updateResult: productionWriteProjection() });
+  api.getMe = async (options) => {
+    api.calls.push({ method: "GET", path: "/me", options });
+    options?.onResponseStatus?.(200);
+    return currentUser({ isProfileComplete: true, needsSignupPhone: false });
+  };
+  const result = await loadClerkBluebirdProfile(fakeApi());
+  const saved = await saveClerkBluebirdRegistration(api, result, registrationRequest);
+
+  assert.equal(saved.diagnostic.writeResponse, "valid");
+  assert.equal(saved.diagnostic.writeResponseIssue, null);
+  assert.equal(saved.updatedCurrentUser, null, "a profile projection is not a CurrentUser");
+  assert.equal(saved.weightSaved, true, "the write projection returned the submitted weight");
+  assert.deepEqual(api.calls.map(({ method, path }) => `${method} ${path}`), [
+    "PUT /me/profile",
+    "GET /me",
+  ]);
+});
+
+test("registration weight is confirmed only when a profile response returns the submitted value", async () => {
+  const completeMe = async () => currentUser({ isProfileComplete: true });
+  const result = await loadClerkBluebirdProfile(fakeApi());
+
+  const mismatched = fakeApi({
+    updateResult: productionWriteProjection({ weightLbs: null }),
+    loadedProfile: { ...profile, weightLbs: 150 },
+  });
+  mismatched.getMe = completeMe;
+  assert.equal((await saveClerkBluebirdRegistration(mismatched, result, registrationRequest)).weightSaved, false);
+
+  const confirmedByRead = fakeApi({
+    updateResult: currentUser({ isProfileComplete: true }),
+    loadedProfile: { ...profile, weightLbs: 142 },
+  });
+  confirmedByRead.getMe = completeMe;
+  assert.equal((await saveClerkBluebirdRegistration(confirmedByRead, result, registrationRequest)).weightSaved, true);
+
+  const failedRead = fakeApi({ updateResult: currentUser({ isProfileComplete: true }) });
+  failedRead.getMe = completeMe;
+  failedRead.getProfile = async () => { throw new Error("unavailable"); };
+  assert.equal((await saveClerkBluebirdRegistration(failedRead, result, registrationRequest)).weightSaved, false);
+
+  const noWeight = fakeApi({ updateResult: productionWriteProjection({ weightLbs: null }) });
+  noWeight.getMe = completeMe;
+  const { weightLbs, ...withoutWeight } = registrationRequest;
+  assert.equal((await saveClerkBluebirdRegistration(noWeight, result, withoutWeight)).weightSaved, true);
+  assert.equal(noWeight.calls.some(({ path, method }) => method === "GET" && path === "/me/profile"), false);
+});
+
+test("registration success copy has no HTTP status or contract diagnostics outside Development", () => {
+  const reviewSource = readFileSync(resolve(projectRoot, "app/registration-review.tsx"), "utf8");
+  const completion = reviewSource.slice(
+    reviewSource.indexOf("function describeRegistrationCompletionCheck"),
+    reviewSource.indexOf("const styles = StyleSheet.create"),
+  );
+  assert.ok(completion.includes("Your Bluebird profile is saved and complete."));
+  assert.doesNotMatch(completion, /HTTP|\/api\/|contract/);
+  assert.match(reviewSource, /\{__DEV__ \? \(\s*<Text[^>]*testID="registration-write-outcome"/);
+  assert.equal(reviewSource.includes("did not match the CurrentUser contract"), false);
 });
 
 test("malformed successful CurrentUser responses stay malformed and are checked once through authenticated /me", async () => {

@@ -4,6 +4,7 @@ import {
   type ProductionMembership,
   type ProductionProfileDiagnosticSummary,
   type ProductionProfileUpdateResult,
+  type ProductionProfileWriteProjection,
   type ProductionUserProfile,
   type ProductionRequestOptions,
   type UpdateProductionUserProfileRequest,
@@ -433,14 +434,16 @@ export async function saveClerkBluebirdRegistration(
     emailPresent: null,
   };
   let updatedCurrentUser: ProductionCurrentUser | null = null;
+  let writtenProfile: ProductionProfileWriteProjection | null = null;
   try {
-    updatedCurrentUser = await updateClerkBluebirdProfileExplicitly(
-      api,
-      result,
-      data,
-      signal,
-      (status) => { diagnostic.writeHttpStatus = status; },
-    );
+    // PUT returns either CurrentUser or the profile write projection. Both
+    // shapes are parsed strictly by the API client.
+    const saved = await api.updateProfile(data, {
+      ...(signal ? { signal } : {}),
+      onResponseStatus: (status) => { diagnostic.writeHttpStatus = status; },
+    });
+    if (isCurrentUserProjection(saved)) updatedCurrentUser = saved;
+    else writtenProfile = saved;
     diagnostic.writeResponse = 'valid';
   } catch (error) {
     const typed = error as { code?: string; field?: string };
@@ -480,9 +483,33 @@ export async function saveClerkBluebirdRegistration(
   return {
     updatedCurrentUser,
     currentUser,
-    // CurrentUser intentionally omits profile details such as weight. Do not
-    // claim the optional weight was saved without a profile response confirming it.
-    weightSaved: data.weightLbs === undefined,
+    weightSaved: await confirmRegistrationWeight(api, data, writtenProfile, signal),
     diagnostic,
   };
+}
+
+function isCurrentUserProjection(value: ProductionProfileUpdateResult): value is ProductionCurrentUser {
+  return 'isAuthenticated' in value && typeof value.isAuthenticated === 'boolean' &&
+    'isProfileComplete' in value;
+}
+
+/**
+ * The optional weight counts as saved only when a profile response returns the
+ * submitted value. CurrentUser has no weight, so that case uses one strict
+ * GET /api/me/profile read. A failed read leaves the weight unconfirmed.
+ */
+async function confirmRegistrationWeight(
+  api: ClerkBluebirdProfileApi,
+  data: UpdateProductionUserProfileRequest,
+  writtenProfile: ProductionProfileWriteProjection | null,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (data.weightLbs === undefined || data.weightLbs === null) return true;
+  if (writtenProfile?.weightLbs === data.weightLbs) return true;
+  try {
+    const profile = await api.getProfile(signal ? { signal } : undefined);
+    return profile.weightLbs === data.weightLbs;
+  } catch {
+    return false;
+  }
 }

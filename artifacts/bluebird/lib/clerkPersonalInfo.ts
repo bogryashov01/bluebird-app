@@ -1,6 +1,7 @@
 import {
   withStoredProfilePhone,
   type ProductionCurrentUser,
+  type ProductionProfileUpdateResult,
   type ProductionUserProfile,
   type UpdateProductionUserProfileRequest,
 } from './productionAuthApi';
@@ -241,7 +242,7 @@ export function projectSavedPersonalInfo(
 }
 
 function isAuthenticatedCurrentUser(
-  value: ProductionCurrentUser | ProductionUserProfile,
+  value: ProductionProfileUpdateResult,
 ): value is ProductionCurrentUser {
   return 'isAuthenticated' in value &&
     value.isAuthenticated === true &&

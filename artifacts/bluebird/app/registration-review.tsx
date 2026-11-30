@@ -460,17 +460,19 @@ export default function RegistrationReviewScreen() {
         {saveDiagnostic && completionCheck ? (
           <View style={[styles.warningCard, { backgroundColor: colors.muted, borderColor: colors.border }]} testID="registration-recovery-status">
             <Text style={[styles.optionTitle, { color: colors.textOnSurface }]}>
-              {completionConfirmed ? 'Registration confirmed' : 'Registration needs confirmation'}
-            </Text>
-            <Text accessibilityLiveRegion="polite" style={[styles.bodyText, { color: colors.mutedForegroundLight }]} testID="registration-write-outcome">
-              {describeRegistrationWriteOutcome(getClerkRegistrationWriteOutcome(saveDiagnostic))}
+              {completionConfirmed ? 'You’re all set' : 'Registration needs confirmation'}
             </Text>
             <Text accessibilityLiveRegion="polite" style={[styles.bodyText, { color: colors.mutedForegroundLight }]} testID="registration-completion-outcome">
               {describeRegistrationCompletionCheck(completionCheck)}
             </Text>
             {completionConfirmed && weightNotConfirmed ? (
-              <Text style={[styles.bodyText, { color: colors.mutedForegroundLight }]}>
-                Your profile is complete. Bluebird did not confirm the optional weight, so it is not marked as saved.
+              <Text style={[styles.bodyText, { color: colors.mutedForegroundLight }]} testID="registration-weight-unconfirmed">
+                We couldn’t confirm your optional weight. You can add it later in Personal Information.
+              </Text>
+            ) : null}
+            {__DEV__ ? (
+              <Text style={[styles.bodyText, { color: colors.mutedForegroundLight }]} testID="registration-write-outcome">
+                {`Dev: ${describeRegistrationWriteOutcome(getClerkRegistrationWriteOutcome(saveDiagnostic))} ${describeRegistrationCompletionDiagnostic(completionCheck)}`}
               </Text>
             ) : null}
             {completionConfirmed ? (
@@ -692,26 +694,31 @@ function describeRegistrationWriteOutcome(outcome: ClerkRegistrationWriteOutcome
     case 'unknown':
       return 'The save outcome is unknown. The request may have reached Bluebird, so this check will not resend it.';
     case 'malformed_response':
-      return `Bluebird returned HTTP ${outcome.httpStatus}, but the response did not match the CurrentUser contract${outcome.issue ? ` (${outcome.issue})` : ''}.`;
+      return `PUT /api/me/profile returned HTTP ${outcome.httpStatus}, but the response did not match the profile update contract${outcome.issue ? ` (${outcome.issue})` : ''}.`;
     case 'valid_response':
-      return 'Bluebird returned a valid CurrentUser response.';
+      return 'PUT /api/me/profile returned a valid response.';
   }
 }
 
+/** Technical detail for Development builds only. */
+function describeRegistrationCompletionDiagnostic(check: ClerkRegistrationCompletionCheck): string {
+  const status = check.httpStatus === null ? 'no HTTP status' : `HTTP ${check.httpStatus}`;
+  return `GET /api/me: ${check.kind} (${status}).`;
+}
+
 function describeRegistrationCompletionCheck(check: ClerkRegistrationCompletionCheck): string {
-  const status = check.httpStatus === null ? '' : ` (HTTP ${check.httpStatus})`;
   switch (check.kind) {
     case 'confirmed_complete':
-      return `Authenticated GET /api/me confirms that your profile is complete${status}.`;
+      return 'Your Bluebird profile is saved and complete.';
     case 'incomplete':
       if (check.emailMissing) {
-        return `Authenticated GET /api/me responded${status}, but Bluebird still reports that your email is missing. Go back to Personal Information, update your email, and save again.`;
+        return 'Bluebird still needs your email. Go back to Personal Information, add your email, and save again.';
       }
-      return `Authenticated GET /api/me responded${status}, but your profile is still incomplete.`;
+      return 'Bluebird still reports that your profile is incomplete. Review your details and save again.';
     case 'unauthenticated':
-      return `GET /api/me responded${status} without confirming an authenticated profile.`;
+      return 'Your sign-in could not be confirmed. Sign in again, then reopen registration.';
     case 'unavailable':
-      return `Bluebird’s completion check is unavailable${status ? ` after${status}` : ''}. Your draft is still here; check again when connected.`;
+      return 'We couldn’t confirm your registration yet. Your details are still here; check again when connected.';
   }
 }
 

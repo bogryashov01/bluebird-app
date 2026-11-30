@@ -946,6 +946,44 @@ test("profile GET remains strict while profile PUT parses CurrentUser without up
   assert.equal(failedStatus, 503);
 });
 
+test("profile PUT accepts the Production write projection without balances and still validates balances when present", async () => {
+  const { upgradeCreditBalances, ...withoutCredits } = profile;
+  const writeProjection = {
+    ...withoutCredits,
+    phoneE164: null,
+    phoneCountry: null,
+    phoneVerifiedAt: null,
+    weightLbs: 142,
+  };
+  const put = (body) => makeClient(async (_url, init) => {
+    assert.equal(init.method, "PUT");
+    return jsonResponse(body, 200);
+  });
+
+  const saved = await put(writeProjection).updateProfile(profileUpdate);
+  assert.equal("upgradeCreditBalances" in saved, false, "no balances are invented");
+  assert.equal(saved.weightLbs, 142);
+
+  await assert.rejects(
+    put({ ...writeProjection, upgradeCreditBalances: null }).updateProfile(profileUpdate),
+    (error) => error instanceof ProductionAuthSchemaError && error.field === "profile.upgradeCreditBalances",
+  );
+  await assert.rejects(
+    put({ ...writeProjection, upgradeCreditBalances: { skipTheLine: -1, internationalPass: 0 } }).updateProfile(profileUpdate),
+    (error) => error instanceof ProductionAuthSchemaError && error.field === "profile.upgradeCreditBalances",
+  );
+  await assert.rejects(
+    put({ ...writeProjection, weightLbs: "142" }).updateProfile(profileUpdate),
+    (error) => error instanceof ProductionAuthSchemaError && error.field === "profile.weightLbs",
+  );
+
+  const strictGet = makeClient(async () => jsonResponse(writeProjection, 200));
+  await assert.rejects(
+    strictGet.getProfile(),
+    (error) => error instanceof ProductionAuthSchemaError && error.field === "profile.upgradeCreditBalances",
+  );
+});
+
 test("diagnostic projection reports only field presence and conditional completion requirements", () => {
   const summary = parseProfileDiagnosticSummary({
     ...profile,
