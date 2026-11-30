@@ -429,6 +429,34 @@ export function membershipQuoteTermEnd(input: {
   return text(input.preview.expirationDate);
 }
 
+/**
+ * Display-only order summary rows. Discount and referral credit rows appear
+ * only when the server returned a non-zero amount, and the discount percent
+ * is folded into the Discount label. Amounts are shown exactly as quoted and
+ * never recalculated; the payable total is rendered separately.
+ */
+export function membershipOrderSummaryLines(
+  quote: Pick<MembershipPricePresentation, 'lines' | 'discountPercent'>,
+): MembershipPriceLine[] {
+  const isZero = (line: MembershipPriceLine) => !/[1-9]/.test(line.value);
+  const percent = quote.discountPercent !== null && quote.discountPercent > 0 ? quote.discountPercent : null;
+  const discountLine = quote.lines.find((line) => line.label === 'Discount' && !isZero(line)) ?? null;
+  const rows: MembershipPriceLine[] = [];
+  for (const line of quote.lines) {
+    if (line.label === 'Discount percent') {
+      if (!discountLine && percent !== null) rows.push({ label: 'Discount', value: `${percent}%` });
+      continue;
+    }
+    if ((line.label === 'Discount' || line.label === 'Referral credit') && isZero(line)) continue;
+    if (line.label === 'Discount' && percent !== null) {
+      rows.push({ label: `Discount (${percent}%)`, value: line.value });
+      continue;
+    }
+    rows.push(line);
+  }
+  return rows;
+}
+
 export function formatMembershipTermDate(value: string | null): string | null {
   if (!value) return null;
   const date = new Date(value);

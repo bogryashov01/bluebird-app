@@ -25,6 +25,7 @@ import {
   presentMembershipPricePreview,
   readMembershipActivationAttempt,
   rememberMembershipActivationAttempt,
+  membershipOrderSummaryLines,
 } from "../scripts/.membership-checkout.test.mjs";
 import {
   MembershipMobileHandoffUnavailableError,
@@ -747,4 +748,87 @@ test("handoff URL validation still rejects lookalike paths, other hosts, http, a
     MembershipMobileHandoffUrlError,
   );
   assert.deepEqual(opened, []);
+});
+
+test("order summary hides zero discount and referral rows and never recalculates amounts", () => {
+  const lines = (entries) => entries.map(([label, value]) => ({ label, value }));
+  assert.deepEqual(
+    membershipOrderSummaryLines({
+      lines: lines([["Discount", "$0.00"], ["Referral credit", "$0.00"], ["Discount percent", "0%"], ["Membership term", "1 year"]]),
+      discountPercent: 0,
+    }),
+    lines([["Membership term", "1 year"]]),
+  );
+  assert.deepEqual(
+    membershipOrderSummaryLines({
+      lines: lines([["Discount", "$399.50"], ["Family", "$1,000.00"], ["Referral credit", "$250.00"], ["Discount percent", "10%"]]),
+      discountPercent: 10,
+    }),
+    lines([["Discount (10%)", "$399.50"], ["Family", "$1,000.00"], ["Referral credit", "$250.00"]]),
+  );
+  // A percent without an amount line is still shown once.
+  assert.deepEqual(
+    membershipOrderSummaryLines({ lines: lines([["Discount percent", "15%"]]), discountPercent: 15 }),
+    lines([["Discount", "15%"]]),
+  );
+  // Upgrade credit and amounts without a currency pass through unchanged.
+  assert.deepEqual(
+    membershipOrderSummaryLines({ lines: lines([["Unused Base credit", "$1,200.00"], ["Discount", "0 cents"]]), discountPercent: null }),
+    lines([["Unused Base credit", "$1,200.00"]]),
+  );
+});
+
+test("checkout UI: automatic quote, always-visible consent and CTA, terms sheet, secure note, status only when relevant", () => {
+  const checkout = readFileSync(resolve(projectRoot, "app/membership/checkout.tsx"), "utf8");
+  const payment = readFileSync(resolve(projectRoot, "components/MembershipPaymentCollection.tsx"), "utf8");
+
+  // No manual price step: the quote loads automatically from pricing inputs only.
+  assert.doesNotMatch(checkout, /Review price/);
+  assert.match(checkout, /\}, \[readyClerkUserId, mode, quoteTier, inviteCode, couponCode, family, quoteRefreshKey, configuration\]\);/);
+  assert.match(checkout, /void reviewPriceRef\.current\(\);/);
+  assert.match(checkout, /codesChanged \? QUOTE_CODE_DEBOUNCE_MS : 0/);
+  // Stale responses are still dropped by request id.
+  assert.match(checkout, /if \(quoteRequest\.current !== requestId \|\| currentClerkUserId\.current !== requestedClerkUserId\) return;\s*setQuote\(presentMembershipPricePreview\(preview\)\)/);
+  // A new quote clears consent; a price change refetches and needs consent again.
+  assert.match(checkout, /setQuote\(null\);\s*setQuoteError\(null\);\s*setAcceptedVersion\(null\);\s*setHandoffError\(null\);\s*try \{/);
+  assert.match(checkout, /setAcceptedVersion\(null\);\s*\/\/ Fetch the new price[^\n]*\n\s*setQuoteRefreshKey/);
+  // Loading skeleton and compact error with Retry.
+  assert.match(checkout, /testID="membership-checkout-quote-loading"/);
+  assert.match(checkout, /label="Retry"[\s\S]{0,200}testID="membership-checkout-quote-retry"/);
+
+  // One primary action, always shown, disabled until every handoff condition holds.
+  assert.equal((checkout.match(/<PrimaryAction\b/g) ?? []).length, 1);
+  assert.match(checkout, /'Continue to payment'/);
+  assert.match(checkout, /\{mode \? \(\s*<View style=\{styles\.ctaBlock\}>/);
+  assert.match(checkout, /disabled=\{!handoffReady \|\| handoffBusy\}/);
+  assert.match(checkout, /&& !!membershipTermsAcceptance\(terms, acceptedVersion\)/);
+  assert.match(checkout, /Secure payment on bluebirdjets\.com/);
+
+  // Terms: always-visible explicit checkbox, usable only with loaded terms and a quote.
+  assert.match(checkout, /testID="membership-checkout-accept-terms"\s*accessibilityRole="checkbox"\s*accessibilityState=\{\{ checked: accepted, disabled: !terms \|\| !quote \}\}/);
+  assert.match(checkout, /setAcceptedVersion\(accepted \? null : terms\.versionLabel\.trim\(\)\)/);
+  assert.match(checkout, /<Modal[\s\S]{0,200}presentationStyle="pageSheet"/);
+  assert.match(checkout, /testID="membership-checkout-terms-sheet"/);
+  assert.doesNotMatch(checkout, /styles\.terms\b|nestedScrollEnabled/);
+
+  // Order summary uses the display-only helper; the total is prominent.
+  assert.match(checkout, /membershipOrderSummaryLines\(quote\)/);
+  assert.match(checkout, /styles\.total\b/);
+
+  // Refresh payment status appears only for pending or unresolved payments.
+  assert.match(checkout, /const paymentNeedsAttention = PENDING_PAYMENT_PHASES\.has\(paymentPhase\)\s*\|\| paymentPhase === 'reconciliation_required'\s*\|\| membership\?\.status === 'pending_payment';/);
+  for (const match of checkout.matchAll(/testID="membership-checkout-refresh-status"/g)) {
+    const before = checkout.slice(Math.max(0, match.index - 200), match.index);
+    assert.match(before, /paymentNeedsAttention && refreshStatus/);
+  }
+  // Unresolved warnings are never hidden.
+  assert.match(checkout, /const showPaymentStatus = paymentPhase !== 'unavailable'/);
+
+  // Redundant navigation removed; the stack header provides Back.
+  assert.doesNotMatch(checkout, /membership-checkout-back|router\.back\(\)/);
+
+  // Checkout closed is one compact line; pending and unresolved states keep the full card.
+  assert.match(payment, /'No payment was made\. You can try again\.'/);
+  assert.match(payment, /if \(phase === 'canceled'\)/);
+  assert.match(payment, /'processing',\s*'awaiting_confirmation',\s*'unknown',\s*'declined',\s*'reconciliation_required'/);
 });

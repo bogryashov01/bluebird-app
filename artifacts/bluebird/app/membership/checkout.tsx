@@ -2,6 +2,7 @@ import React from 'react';
 import {
   ActivityIndicator,
   AppState,
+  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -11,7 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/context/AuthContext';
 import { useColors } from '@/hooks/useColors';
@@ -33,6 +34,7 @@ import {
   membershipCheckoutEntry,
   membershipCheckoutErrorMessage,
   membershipFamilyOptionAvailable,
+  membershipOrderSummaryLines,
   membershipQuoteTermEnd,
   membershipTermsAcceptance,
   presentMembershipPricePreview,
@@ -69,6 +71,8 @@ const NEW_CHECKOUT_PHASES: ReadonlySet<MembershipPaymentPhase> = new Set(['unava
 const PENDING_PAYMENT_PHASES: ReadonlySet<MembershipPaymentPhase> = new Set(['processing', 'awaiting_confirmation', 'unknown']);
 /** Re-reads after the browser closes, so a confirmation that lands a few seconds later is shown. */
 const RETURN_REFRESH_DELAYS_MS = [1000, 2000, 4000, 8000] as const;
+/** Quotes refresh automatically; typed codes wait for a pause in typing. */
+const QUOTE_CODE_DEBOUNCE_MS = 700;
 
 type LoadState =
   | { kind: 'loading' }
@@ -136,6 +140,9 @@ export default function MembershipCheckoutScreen() {
   const [paymentPhase, setPaymentPhase] = React.useState<MembershipPaymentPhase>('unavailable');
   const [handoffBusy, setHandoffBusy] = React.useState(false);
   const [handoffError, setHandoffError] = React.useState<string | null>(null);
+  const [termsOpen, setTermsOpen] = React.useState(false);
+  const [showCodes, setShowCodes] = React.useState(false);
+  const [quoteRefreshKey, setQuoteRefreshKey] = React.useState(0);
   const currentClerkUserId = React.useRef<string | null>(clerkSession?.userId ?? null);
   const currentClerkSession = React.useRef(clerkSession);
   currentClerkUserId.current = clerkSession?.userId ?? null;
@@ -330,6 +337,8 @@ export default function MembershipCheckoutScreen() {
 
   React.useEffect(() => {
     if (mode === 'upgrade') setSelectedTier('plus');
+    // A purchase opens with a plan selected so its price shows at once.
+    if (mode === 'purchase') setSelectedTier((tier) => tier ?? 'base');
     setAutoRenew(mode === 'purchase');
   }, [mode]);
 
@@ -342,8 +351,10 @@ export default function MembershipCheckoutScreen() {
     setHandoffError(null);
   }, [selectedTier, inviteCode, couponCode, family, mode, loadState.kind === 'ready' ? loadState.clerkUserId : null]);
 
+  // A newer request supersedes an older one; responses for older inputs are
+  // ignored through quoteRequest, so concurrent quotes never apply stale data.
   const reviewPrice = async () => {
-    if (loadState.kind !== 'ready' || !configuration || !mode || quoting) return;
+    if (loadState.kind !== 'ready' || !configuration || !mode) return;
     if (!selectedPlan) return;
     const requestedClerkUserId = loadState.clerkUserId;
     const requestId = quoteRequest.current + 1;
@@ -402,6 +413,25 @@ export default function MembershipCheckoutScreen() {
       if (quoteRequest.current === requestId) setQuoting(false);
     }
   };
+
+  // Quote automatically whenever a pricing input changes. Auto-renew does not
+  // change the price, so it does not trigger a new quote. Only primitive
+  // values are dependencies, so a render never starts another request.
+  const reviewPriceRef = React.useRef(reviewPrice);
+  reviewPriceRef.current = reviewPrice;
+  const readyClerkUserId = loadState.kind === 'ready' ? loadState.clerkUserId : null;
+  const quoteTier = selectedPlan?.tier ?? null;
+  const lastQuotedCodes = React.useRef({ inviteCode, couponCode });
+  React.useEffect(() => {
+    if (!readyClerkUserId || !mode || !quoteTier || !configuration) return;
+    const codesChanged = lastQuotedCodes.current.inviteCode !== inviteCode
+      || lastQuotedCodes.current.couponCode !== couponCode;
+    lastQuotedCodes.current = { inviteCode, couponCode };
+    const timer = setTimeout(() => {
+      void reviewPriceRef.current();
+    }, codesChanged ? QUOTE_CODE_DEBOUNCE_MS : 0);
+    return () => clearTimeout(timer);
+  }, [readyClerkUserId, mode, quoteTier, inviteCode, couponCode, family, quoteRefreshKey, configuration]);
 
   const continueToPayment = async () => {
     if (
@@ -506,6 +536,8 @@ export default function MembershipCheckoutScreen() {
         setQuote(null);
         setQuoteTermEnd(null);
         setAcceptedVersion(null);
+        // Fetch the new price; the member must accept the terms again.
+        setQuoteRefreshKey((key) => key + 1);
       }
       // Without a created attempt no checkout page was opened, so starting
       // again cannot duplicate a payment. Otherwise keep the attempt blocked.
@@ -519,273 +551,472 @@ export default function MembershipCheckoutScreen() {
   };
 
   const accepted = terms !== null && acceptedVersion === terms.versionLabel.trim();
-  const acceptance = terms ? membershipTermsAcceptance(terms, accepted ? terms.versionLabel : null) : null;
   const bottom = Platform.OS === 'web' ? 34 : insets.bottom;
-  const showPaymentPhase = paymentPhase !== 'unavailable' || !!paymentConfig;
   const termEndLabel = formatMembershipTermDate(quoteTermEnd);
   const renewalLocked = handoffBusy || !NEW_CHECKOUT_PHASES.has(paymentPhase);
+  const ctaHint = handoffReady
+    ? undefined
+    : !quote
+      ? 'Available once the price loads.'
+      : !accepted
+        ? 'Accept the Membership Terms to continue.'
+        : 'Checkout isn’t available right now.';
+  // Status that still needs the member's attention: pending, unresolved, or a
+  // membership payment the server reports as pending.
+  const paymentNeedsAttention = PENDING_PAYMENT_PHASES.has(paymentPhase)
+    || paymentPhase === 'reconciliation_required'
+    || membership?.status === 'pending_payment';
+  const showPaymentStatus = paymentPhase !== 'unavailable'
+    // The server's mobile gate is closed: say so instead of offering payment.
+    || (!!paymentConfig && !membershipMobileHandoffAllowed(paymentConfig));
+  const summaryLines = quote ? membershipOrderSummaryLines(quote) : [];
+  const refreshStatus = loadState.kind === 'ready'
+    ? () => void refreshAuthoritativePaymentState({ clerkUserId: loadState.clerkUserId })
+    : null;
+  const renewalCopy = mode === 'upgrade'
+    ? autoRenew
+      ? `You authorize Bluebird to charge for a new Plus year${termEndLabel ? ` on ${termEndLabel}` : ' when this term ends'}. Cancel the renewal anytime before then.`
+      : `Plus won’t renew automatically${termEndLabel ? ` on ${termEndLabel}` : ' when this term ends'}.`
+    : autoRenew
+      ? 'Renews each year at the price Bluebird confirms, until you cancel.'
+      : 'Ends with this term and won’t renew automatically.';
 
   return (
-    <ScrollView
-      testID="membership-checkout"
-      style={{ flex: 1, backgroundColor: colors.offWhite }}
-      contentContainerStyle={[styles.content, { paddingBottom: bottom + 32 }]}
-    >
-      {loadState.kind === 'loading' || plansQuery.isLoading ? (
-        <ActivityIndicator color={colors.primary} testID="membership-checkout-loading" />
-      ) : null}
-      {loadState.kind === 'signed_out' ? (
-        <Text style={[styles.body, { color: colors.textOnSurface }]} testID="membership-checkout-signed-out">
-          Sign in to review membership plans.
-        </Text>
-      ) : null}
-      {loadState.kind === 'unavailable' ? (
-        <View>
-          <Text style={[styles.body, { color: colors.textOnSurface }]} testID="membership-checkout-unavailable">
-            {loadState.message}
+    <View style={{ flex: 1, backgroundColor: colors.offWhite }}>
+      <ScrollView
+        testID="membership-checkout"
+        style={{ flex: 1 }}
+        contentContainerStyle={[styles.content, { paddingBottom: bottom + 32 }]}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
+        automaticallyAdjustKeyboardInsets
+      >
+        {loadState.kind === 'loading' || plansQuery.isLoading ? (
+          <ActivityIndicator color={colors.primary} style={styles.loading} testID="membership-checkout-loading" />
+        ) : null}
+        {loadState.kind === 'signed_out' ? (
+          <Text style={[styles.body, { color: colors.textOnSurface }]} testID="membership-checkout-signed-out">
+            Sign in to review membership plans.
           </Text>
-          <TouchableOpacity onPress={() => setAttempt((value) => value + 1)} testID="membership-checkout-retry">
-            <Text style={[styles.link, { color: colors.primary }]}>Try again</Text>
-          </TouchableOpacity>
-        </View>
-      ) : null}
-      {plansQuery.isError ? (
-        <TouchableOpacity onPress={() => void plansQuery.refetch()} testID="membership-checkout-plans-retry">
-          <Text style={[styles.body, { color: colors.textOnSurface }]}>
-            Membership plans couldn’t be loaded.
-          </Text>
-          <Text style={[styles.link, { color: colors.primary }]}>Try again</Text>
-        </TouchableOpacity>
-      ) : null}
-      {loadState.kind === 'ready' && catalog && !entry ? (
-        <View>
-          <Text style={[styles.body, { color: colors.textOnSurface }]} testID="membership-checkout-closed">
-            {membershipCheckoutClosedMessage({
-              membership: membership ? {
-                isMember: membership.isMember,
-                tier: membership.tier === 'base' || membership.tier === 'plus' ? membership.tier : null,
-                status: membership.status ?? null,
-              } : null,
-              availability: catalog.availability,
-            })}
-          </Text>
-          {membership?.status === 'pending_payment' || paymentPhase === 'awaiting_confirmation' ? (
-            <MembershipPaymentCollection phase="awaiting_confirmation" paymentConfig={paymentConfig} />
-          ) : null}
-          {paymentPhase === 'confirmed' || paymentPhase === 'declined' || paymentPhase === 'unknown' || paymentPhase === 'reconciliation_required' ? (
-            <MembershipPaymentCollection phase={paymentPhase} paymentConfig={paymentConfig} />
-          ) : null}
-          <TouchableOpacity
-            testID="membership-checkout-refresh-status"
-            onPress={() => void refreshAuthoritativePaymentState({ clerkUserId: loadState.clerkUserId })}
-          >
-            <Text style={[styles.link, { color: colors.primary }]}>Refresh payment status</Text>
-          </TouchableOpacity>
-        </View>
-      ) : null}
-      {loadState.kind === 'ready' && entry && catalog ? (
-        <View style={styles.section}>
-          <Text style={[styles.title, { color: colors.textOnSurface }]}>{entry.title}</Text>
-          {mode === 'purchase' ? plans.map((plan) => (
-            <TouchableOpacity
-              key={plan.tier}
-              testID={`membership-checkout-plan-${plan.tier}`}
-              accessibilityRole="button"
-              accessibilityState={{ selected: selectedTier === plan.tier }}
-              onPress={() => setSelectedTier(plan.tier)}
-              style={[
-                styles.card,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: selectedTier === plan.tier ? colors.primary : colors.border,
-                },
-              ]}
-            >
-              <Text style={[styles.planName, { color: colors.textOnSurface }]}>{plan.name}</Text>
-              <Text style={[styles.body, { color: colors.mutedForegroundLight }]}>
-                {formatProductionPlanPrice(plan)}
-              </Text>
-              {plan.tagline ? (
-                <Text style={[styles.body, { color: colors.mutedForegroundLight }]}>{plan.tagline}</Text>
-              ) : null}
-            </TouchableOpacity>
-          )) : selectedPlan ? (
-            <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]} testID="membership-checkout-upgrade-plan">
-              <Text style={[styles.planName, { color: colors.textOnSurface }]}>{selectedPlan.name}</Text>
-              <Text style={[styles.body, { color: colors.mutedForegroundLight }]}>
-                {formatProductionPlanPrice(selectedPlan)}
+        ) : null}
+        {loadState.kind === 'unavailable' ? (
+          <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.body, { color: colors.textOnSurface }]} testID="membership-checkout-unavailable">
+              {loadState.message}
+            </Text>
+            <TextLink label="Try again" onPress={() => setAttempt((value) => value + 1)} testID="membership-checkout-retry" />
+          </View>
+        ) : null}
+        {plansQuery.isError ? (
+          <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.body, { color: colors.textOnSurface }]}>Membership plans couldn’t be loaded.</Text>
+            <TextLink label="Try again" onPress={() => void plansQuery.refetch()} testID="membership-checkout-plans-retry" />
+          </View>
+        ) : null}
+
+        {loadState.kind === 'ready' && catalog && !entry ? (
+          <View style={styles.section}>
+            <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <Text style={[styles.body, { color: colors.textOnSurface }]} testID="membership-checkout-closed">
+                {membershipCheckoutClosedMessage({
+                  membership: membership ? {
+                    isMember: membership.isMember,
+                    tier: membership.tier === 'base' || membership.tier === 'plus' ? membership.tier : null,
+                    status: membership.status ?? null,
+                  } : null,
+                  availability: catalog.availability,
+                })}
               </Text>
             </View>
-          ) : (
-            <Text style={[styles.body, { color: colors.textOnSurface }]} testID="membership-checkout-plan-missing">
-              Plus is not in the current plan catalog.
-            </Text>
-          )}
-          {mode === 'purchase' ? (
-            <View style={styles.section}>
-              <TextInput
-                testID="membership-checkout-invite"
-                value={inviteCode}
-                onChangeText={setInviteCode}
-                autoCapitalize="characters"
-                autoCorrect={false}
-                placeholder="Invite code"
-                placeholderTextColor={colors.mutedForegroundLight}
-                style={[styles.input, { color: colors.textOnSurface, borderColor: colors.border, backgroundColor: colors.surface }]}
-              />
-              <TextInput
-                testID="membership-checkout-coupon"
-                value={couponCode}
-                onChangeText={setCouponCode}
-                autoCapitalize="characters"
-                autoCorrect={false}
-                placeholder="Coupon code"
-                placeholderTextColor={colors.mutedForegroundLight}
-                style={[styles.input, { color: colors.textOnSurface, borderColor: colors.border, backgroundColor: colors.surface }]}
-              />
+            {membership?.status === 'pending_payment' && paymentPhase === 'unavailable' ? (
+              <MembershipPaymentCollection phase="awaiting_confirmation" paymentConfig={paymentConfig} />
+            ) : null}
+            {paymentPhase !== 'unavailable' ? (
+              <MembershipPaymentCollection phase={paymentPhase} paymentConfig={paymentConfig} />
+            ) : null}
+            {paymentNeedsAttention && refreshStatus ? (
+              <TextLink label="Refresh payment status" onPress={refreshStatus} testID="membership-checkout-refresh-status" />
+            ) : null}
+          </View>
+        ) : null}
+
+        {loadState.kind === 'ready' && entry && catalog ? (
+          <View style={styles.section}>
+            <Text accessibilityRole="header" style={[styles.title, { color: colors.textOnSurface }]}>{entry.title}</Text>
+
+            {mode === 'purchase' ? (
+              <View style={styles.planRow} accessibilityRole="radiogroup">
+                {plans.map((plan) => {
+                  const selected = selectedTier === plan.tier;
+                  return (
+                    <TouchableOpacity
+                      key={plan.tier}
+                      testID={`membership-checkout-plan-${plan.tier}`}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected, checked: selected, disabled: renewalLocked }}
+                      accessibilityLabel={`${plan.name}, ${formatProductionPlanPrice(plan)}`}
+                      disabled={renewalLocked}
+                      onPress={() => setSelectedTier(plan.tier)}
+                      style={[
+                        styles.planOption,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: selected ? colors.primary : colors.border,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.planOptionName, { color: colors.textOnSurface }]}>{plan.name}</Text>
+                      <Text style={[styles.caption, { color: colors.mutedForegroundLight }]} numberOfLines={1}>
+                        {formatProductionPlanPrice(plan)}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            ) : null}
+
+            {selectedPlan ? (
+              <View
+                testID={mode === 'upgrade' ? 'membership-checkout-upgrade-plan' : 'membership-checkout-plan-summary'}
+                style={[styles.hero, { backgroundColor: colors.backgroundMid }]}
+              >
+                <Text style={[styles.eyebrow, { color: colors.mutedOnBrand }]}>
+                  {mode === 'upgrade' ? 'UPGRADE TO' : 'BLUEBIRD MEMBERSHIP'}
+                </Text>
+                <Text style={[styles.heroName, { color: colors.textOnBrand }]}>{selectedPlan.name}</Text>
+                <Text style={[styles.heroPrice, { color: colors.textOnBrand }]}>{formatProductionPlanPrice(selectedPlan)}</Text>
+                {selectedPlan.tagline ? (
+                  <Text style={[styles.caption, { color: colors.mutedOnBrand }]}>{selectedPlan.tagline}</Text>
+                ) : null}
+                {termEndLabel ? (
+                  <View style={[styles.heroFooter, { borderTopColor: colors.mutedOnBrand + '40' }]}>
+                    <Text style={[styles.caption, { color: colors.mutedOnBrand }]}>
+                      {mode === 'upgrade' ? 'Current term ends' : 'Valid until'}
+                    </Text>
+                    <Text style={[styles.heroDate, { color: colors.textOnBrand }]} testID="membership-checkout-line-term-ends">
+                      {termEndLabel}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            ) : mode === 'purchase' ? (
+              <Text style={[styles.caption, { color: colors.mutedForegroundLight }]}>Choose a plan to continue.</Text>
+            ) : (
+              <Text style={[styles.body, { color: colors.textOnSurface }]} testID="membership-checkout-plan-missing">
+                Plus is not in the current plan catalog.
+              </Text>
+            )}
+
+            <View style={[styles.group, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              {mode ? (
+                <View style={styles.toggleRow} testID="membership-checkout-renewal">
+                  <View style={styles.toggleText}>
+                    <Text style={[styles.rowTitle, { color: colors.textOnSurface }]}>
+                      {mode === 'upgrade' ? 'Renew as Plus at the end of this term' : 'Renew automatically'}
+                    </Text>
+                    <Text style={[styles.caption, { color: colors.mutedForegroundLight }]} testID="membership-checkout-renewal-copy">
+                      {renewalCopy}
+                    </Text>
+                  </View>
+                  <Switch
+                    testID="membership-checkout-auto-renew"
+                    accessibilityLabel={mode === 'upgrade' ? 'Renew as Plus at the end of this term' : 'Renew automatically'}
+                    value={autoRenew}
+                    disabled={renewalLocked}
+                    onValueChange={setAutoRenew}
+                    trackColor={{ true: colors.primary, false: colors.border }}
+                  />
+                </View>
+              ) : null}
               {familyAvailable ? (
-                <View style={styles.familyRow}>
-                  <Text style={[styles.body, { color: colors.textOnSurface }]}>Include family membership</Text>
+                <View style={[styles.toggleRow, styles.rowDivider, { borderTopColor: colors.border }]}>
+                  <View style={styles.toggleText}>
+                    <Text style={[styles.rowTitle, { color: colors.textOnSurface }]}>Include family membership</Text>
+                  </View>
                   <Switch
                     testID="membership-checkout-family"
+                    accessibilityLabel="Include family membership"
                     value={family}
+                    disabled={renewalLocked}
                     onValueChange={setFamily}
                     trackColor={{ true: colors.primary, false: colors.border }}
                   />
                 </View>
               ) : null}
+              {mode === 'purchase' ? (
+                <View style={[styles.rowDivider, { borderTopColor: colors.border }]}>
+                  {showCodes ? (
+                    <View style={styles.codes}>
+                      <TextInput
+                        testID="membership-checkout-invite"
+                        accessibilityLabel="Invite code"
+                        value={inviteCode}
+                        onChangeText={setInviteCode}
+                        editable={!renewalLocked}
+                        autoCapitalize="characters"
+                        autoCorrect={false}
+                        returnKeyType="next"
+                        placeholder="Invite code"
+                        placeholderTextColor={colors.mutedForegroundLight}
+                        style={[styles.input, { color: colors.textOnSurface, borderColor: colors.border, backgroundColor: colors.offWhite }]}
+                      />
+                      <TextInput
+                        testID="membership-checkout-coupon"
+                        accessibilityLabel="Coupon code"
+                        value={couponCode}
+                        onChangeText={setCouponCode}
+                        editable={!renewalLocked}
+                        autoCapitalize="characters"
+                        autoCorrect={false}
+                        returnKeyType="done"
+                        placeholder="Coupon code"
+                        placeholderTextColor={colors.mutedForegroundLight}
+                        style={[styles.input, { color: colors.textOnSurface, borderColor: colors.border, backgroundColor: colors.offWhite }]}
+                      />
+                    </View>
+                  ) : (
+                    <TextLink
+                      label="Add invite or coupon code"
+                      onPress={() => setShowCodes(true)}
+                      testID="membership-checkout-show-codes"
+                    />
+                  )}
+                </View>
+              ) : null}
             </View>
-          ) : null}
-          {mode ? (
-            <View style={styles.section} testID="membership-checkout-renewal">
-              <View style={styles.familyRow}>
-                <Text style={[styles.body, { color: colors.textOnSurface, flex: 1 }]}>
-                  {mode === 'upgrade' ? 'Renew as Plus at the end of this term' : 'Renew automatically'}
+
+            {selectedPlan && !quote ? (
+              quoteError ? (
+                <View style={[styles.card, styles.errorCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                  <Text style={[styles.caption, styles.flex, { color: colors.destructive }]} testID="membership-checkout-quote-error">
+                    {quoteError}
+                  </Text>
+                  <TextLink
+                    label="Retry"
+                    onPress={() => setQuoteRefreshKey((key) => key + 1)}
+                    disabled={quoting}
+                    testID="membership-checkout-quote-retry"
+                  />
+                </View>
+              ) : (
+                <View
+                  style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                  testID="membership-checkout-quote-loading"
+                  accessible
+                  accessibilityLabel="Loading price"
+                  accessibilityState={{ busy: true }}
+                >
+                  <View style={styles.summaryRow}>
+                    <View style={[styles.skeleton, { width: '40%', backgroundColor: colors.muted }]} />
+                    <View style={[styles.skeleton, { width: '22%', backgroundColor: colors.muted }]} />
+                  </View>
+                  <View style={[styles.totalRow, styles.rowDivider, { borderTopColor: colors.border }]}>
+                    <View style={[styles.skeleton, { width: '30%', backgroundColor: colors.muted }]} />
+                    <View style={[styles.skeleton, styles.skeletonTotal, { backgroundColor: colors.muted }]} />
+                  </View>
+                </View>
+              )
+            ) : null}
+
+            {quote ? (
+              <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]} testID="membership-checkout-summary">
+                {summaryLines.map((line) => (
+                  <View key={line.label} style={styles.summaryRow} testID={`membership-checkout-line-${line.label.toLowerCase().replace(/[^a-z]+/g, '-')}`}>
+                    <Text style={[styles.body, { color: colors.mutedForegroundLight }]}>{line.label}</Text>
+                    <Text style={[styles.body, { color: colors.textOnSurface }]}>{line.value}</Text>
+                  </View>
+                ))}
+                <View style={[styles.totalRow, summaryLines.length > 0 ? [styles.rowDivider, { borderTopColor: colors.border }] : null]}>
+                  <Text style={[styles.rowTitle, { color: colors.textOnSurface }]}>
+                    {mode === 'upgrade' ? 'Due today (prorated)' : 'Due today'}
+                  </Text>
+                  <Text
+                    style={[styles.total, { color: colors.textOnSurface }]}
+                    testID="membership-checkout-total"
+                    accessibilityLabel={quote.payableLabel ? `Due today ${quote.payableLabel}` : 'Final amount unavailable'}
+                  >
+                    {quote.payableLabel ?? 'Unavailable'}
+                  </Text>
+                </View>
+                {quote.warnings.map((warning) => (
+                  <Text key={warning} style={[styles.caption, { color: colors.destructive }]} testID="membership-checkout-warning">
+                    {warning}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
+
+            {termsError && !terms ? (
+              <View style={styles.errorRow}>
+                <Text style={[styles.caption, styles.flex, { color: colors.destructive }]} testID="membership-checkout-terms-error">
+                  {termsError}
                 </Text>
-                <Switch
-                  testID="membership-checkout-auto-renew"
-                  value={autoRenew}
-                  disabled={renewalLocked}
-                  onValueChange={setAutoRenew}
-                  trackColor={{ true: colors.primary, false: colors.border }}
+                <TextLink
+                  label="Retry"
+                  onPress={() => setQuoteRefreshKey((key) => key + 1)}
+                  disabled={quoting}
+                  testID="membership-checkout-terms-retry"
                 />
               </View>
-              <Text style={[styles.body, { color: colors.mutedForegroundLight }]} testID="membership-checkout-renewal-copy">
-                {mode === 'upgrade'
-                  ? autoRenew
-                    ? `Today you pay only the prorated upgrade amount. You also authorize Bluebird to charge for a new Plus year${termEndLabel ? ` on ${termEndLabel}` : ' when this term ends'}. You can cancel the scheduled renewal before then.`
-                    : `Today you pay only the prorated upgrade amount. Plus won’t renew automatically${termEndLabel ? ` on ${termEndLabel}` : ' when this term ends'}.`
-                  : autoRenew
-                    ? 'Your membership renews each year at the price Bluebird confirms, until you cancel.'
-                    : 'Your membership ends when this term ends and won’t renew automatically.'}
-              </Text>
-            </View>
-          ) : null}
-          <TouchableOpacity
-            testID="membership-checkout-review"
-            accessibilityRole="button"
-            disabled={quoting || !selectedPlan}
-            onPress={() => void reviewPrice()}
-            style={[styles.review, { backgroundColor: colors.primary, opacity: quoting || !selectedPlan ? 0.5 : 1 }]}
-          >
-            <Text style={[styles.reviewText, { color: colors.primaryForeground }]}>
-              {quoting ? 'Reviewing price…' : 'Review price'}
-            </Text>
-          </TouchableOpacity>
-          {quoteError ? (
-            <Text style={[styles.body, { color: colors.destructive }]} testID="membership-checkout-quote-error">
-              {quoteError}
-            </Text>
-          ) : null}
-          {quote ? (
-            <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]} testID="membership-checkout-summary">
-              <Text style={[styles.planName, { color: colors.textOnSurface }]}>Order summary</Text>
-              {quote.lines.map((line) => (
-                <Text key={line.label} style={[styles.body, { color: colors.mutedForegroundLight }]} testID={`membership-checkout-line-${line.label.toLowerCase().replace(/[^a-z]+/g, '-')}`}>
-                  {line.label}: {line.value}
-                </Text>
-              ))}
-              {termEndLabel ? (
-                <Text style={[styles.body, { color: colors.mutedForegroundLight }]} testID="membership-checkout-line-term-ends">
-                  {mode === 'upgrade' ? 'Current term ends' : 'Term ends'}: {termEndLabel}
-                </Text>
-              ) : null}
-              <Text style={[styles.planName, { color: colors.textOnSurface }]} testID="membership-checkout-total">
-                {quote.payableLabel
-                  ? mode === 'upgrade' ? `Due today (prorated) ${quote.payableLabel}` : `Total ${quote.payableLabel}`
-                  : 'Final amount unavailable'}
-              </Text>
-              {quote.warnings.map((warning) => (
-                <Text key={warning} style={[styles.body, { color: colors.destructive }]} testID="membership-checkout-warning">
-                  {warning}
-                </Text>
-              ))}
-              {terms ? (
-                <View testID="membership-checkout-terms">
-                  <Text style={[styles.body, { color: colors.textOnSurface }]}>
-                    Membership Terms {terms.versionLabel}
-                  </Text>
-                  <ScrollView style={styles.terms} nestedScrollEnabled testID="membership-checkout-terms-body">
-                    <Text style={[styles.body, { color: colors.mutedForegroundLight }]}>{terms.body}</Text>
-                  </ScrollView>
+            ) : null}
+            {selectedPlan ? (
+                <View style={styles.termsRow} testID="membership-checkout-terms">
                   <TouchableOpacity
                     testID="membership-checkout-accept-terms"
                     accessibilityRole="checkbox"
-                    accessibilityState={{ checked: accepted }}
-                    onPress={() => setAcceptedVersion(accepted ? null : terms.versionLabel.trim())}
+                    accessibilityState={{ checked: accepted, disabled: !terms || !quote }}
+                    accessibilityLabel={terms ? `I agree to the Membership Terms ${terms.versionLabel}` : 'I agree to the Membership Terms'}
+                    accessibilityHint={!terms || !quote ? 'Available once the price and terms load.' : undefined}
+                    hitSlop={8}
+                    disabled={!terms || !quote}
+                    // Consent is tied to the terms version shown with this quote.
+                    onPress={() => {
+                      if (!terms || !quote) return;
+                      setAcceptedVersion(accepted ? null : terms.versionLabel.trim());
+                    }}
+                    style={[
+                      styles.checkbox,
+                      {
+                        borderColor: accepted ? colors.primary : colors.mutedForegroundLight,
+                        backgroundColor: accepted ? colors.primary : 'transparent',
+                        opacity: !terms || !quote ? 0.5 : 1,
+                      },
+                    ]}
                   >
-                    <Text style={[styles.body, { color: colors.textOnSurface }]}>
-                      {accepted ? 'Accepted' : 'Accept'} the current Membership Terms
-                    </Text>
+                    {accepted ? <Text style={[styles.checkmark, { color: colors.primaryForeground }]}>✓</Text> : null}
                   </TouchableOpacity>
+                  <Text style={[styles.termsText, { color: colors.textOnSurface }]}>
+                    I agree to the{' '}
+                    <Text
+                      accessibilityRole="link"
+                      testID="membership-checkout-open-terms"
+                      onPress={terms ? () => setTermsOpen(true) : undefined}
+                      style={[styles.inlineLink, { color: colors.primary }]}
+                    >
+                      Membership Terms
+                    </Text>
+                    {terms ? ` (${terms.versionLabel})` : ''}
+                  </Text>
                 </View>
-              ) : (
-                <Text style={[styles.body, { color: colors.destructive }]} testID="membership-checkout-terms-error">
-                  {termsError ?? 'Loading Membership Terms…'}
-                </Text>
-              )}
-              <Text style={[styles.body, { color: colors.mutedForegroundLight }]} testID="membership-checkout-acceptance-state">
-                {acceptance ? 'Terms accepted for this quote.' : 'Accept the current terms before payment can be offered.'}
+            ) : null}
+
+            {showPaymentStatus ? (
+              <MembershipPaymentCollection phase={paymentPhase} paymentConfig={paymentConfig} />
+            ) : null}
+            {handoffError ? (
+              <Text style={[styles.caption, { color: colors.destructive }]} testID="membership-checkout-handoff-error">
+                {handoffError}
               </Text>
+            ) : null}
+
+            {mode ? (
+              <View style={styles.ctaBlock}>
+                <PrimaryAction
+                  label={handoffBusy ? 'Opening secure checkout…' : 'Continue to payment'}
+                  onPress={() => void continueToPayment()}
+                  // Every existing handoff condition still applies (quote,
+                  // terms consent, payment-config gate, payment phase).
+                  disabled={!handoffReady || handoffBusy}
+                  busy={handoffBusy}
+                  accessibilityHint={ctaHint}
+                  testID="membership-checkout-continue-payment"
+                />
+                <View style={styles.secureRow} testID="membership-checkout-secure-note">
+                  <LockGlyph color={colors.mutedForegroundLight} />
+                  <Text style={[styles.secureText, { color: colors.mutedForegroundLight }]}>
+                    Secure payment on bluebirdjets.com
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+
+            {paymentNeedsAttention && refreshStatus ? (
+              <TextLink label="Refresh payment status" onPress={refreshStatus} testID="membership-checkout-refresh-status" />
+            ) : null}
+          </View>
+        ) : null}
+      </ScrollView>
+
+      <Modal
+        visible={termsOpen && !!terms}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setTermsOpen(false)}
+      >
+        <View style={[styles.sheet, { backgroundColor: colors.offWhite, paddingBottom: bottom + 16 }]} testID="membership-checkout-terms-sheet">
+          <View style={[styles.sheetHeader, { borderBottomColor: colors.border }]}>
+            <View style={styles.toggleText}>
+              <Text accessibilityRole="header" style={[styles.rowTitle, { color: colors.textOnSurface }]}>Membership Terms</Text>
+              {terms ? (
+                <Text style={[styles.caption, { color: colors.mutedForegroundLight }]}>Version {terms.versionLabel}</Text>
+              ) : null}
             </View>
-          ) : null}
-          {showPaymentPhase ? (
-            <MembershipPaymentCollection phase={paymentPhase} paymentConfig={paymentConfig} />
-          ) : (
-            <MembershipPaymentCollection phase="unavailable" paymentConfig={paymentConfig} />
-          )}
-          {handoffError ? (
-            <Text style={[styles.body, { color: colors.destructive }]} testID="membership-checkout-handoff-error">
-              {handoffError}
-            </Text>
-          ) : null}
-          {handoffReady ? (
-            <TouchableOpacity
-              testID="membership-checkout-continue-payment"
-              accessibilityRole="button"
-              disabled={handoffBusy}
-              onPress={() => void continueToPayment()}
-              style={[styles.review, { backgroundColor: colors.primary, opacity: handoffBusy ? 0.5 : 1 }]}
-            >
-              <Text style={[styles.reviewText, { color: colors.primaryForeground }]}>
-                {handoffBusy ? 'Opening secure checkout…' : 'Continue to secure checkout'}
-              </Text>
-            </TouchableOpacity>
-          ) : null}
-          {loadState.kind === 'ready' ? (
-            <TouchableOpacity
-              testID="membership-checkout-refresh-status"
-              onPress={() => void refreshAuthoritativePaymentState({ clerkUserId: loadState.clerkUserId })}
-            >
-              <Text style={[styles.link, { color: colors.primary }]}>Refresh payment status</Text>
-            </TouchableOpacity>
-          ) : null}
-          <TouchableOpacity onPress={() => router.back()} testID="membership-checkout-back">
-            <Text style={[styles.link, { color: colors.primary }]}>Back</Text>
-          </TouchableOpacity>
+            <TextLink label="Done" onPress={() => setTermsOpen(false)} testID="membership-checkout-close-terms" />
+          </View>
+          <ScrollView contentContainerStyle={styles.sheetBody} testID="membership-checkout-terms-body">
+            <Text style={[styles.body, { color: colors.textOnSurface }]}>{terms?.body ?? ''}</Text>
+          </ScrollView>
         </View>
-      ) : null}
-    </ScrollView>
+      </Modal>
+    </View>
+  );
+
+}
+
+function TextLink({ label, onPress, testID, disabled = false }: {
+  label: string;
+  onPress: () => void;
+  testID: string;
+  disabled?: boolean;
+}) {
+  const colors = useColors();
+  return (
+    <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      hitSlop={8}
+      onPress={onPress}
+      testID={testID}
+      style={[styles.textLink, { opacity: disabled ? 0.5 : 1 }]}
+    >
+      <Text style={[styles.link, { color: colors.primary }]}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+function PrimaryAction({ label, onPress, disabled, busy, testID, accessibilityHint }: {
+  label: string;
+  onPress: () => void;
+  disabled: boolean;
+  busy: boolean;
+  testID: string;
+  accessibilityHint?: string;
+}) {
+  const colors = useColors();
+  return (
+    <TouchableOpacity
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityState={{ disabled, busy }}
+      accessibilityHint={accessibilityHint}
+      disabled={disabled}
+      onPress={onPress}
+      style={[styles.primary, { backgroundColor: colors.primary, opacity: disabled ? 0.5 : 1 }]}
+    >
+      {busy ? <ActivityIndicator color={colors.primaryForeground} style={styles.primarySpinner} /> : null}
+      <Text style={[styles.primaryText, { color: colors.primaryForeground }]}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+/** A small padlock drawn with views, so the screen needs no icon font. */
+function LockGlyph({ color }: { color: string }) {
+  return (
+    <View accessible={false} style={styles.lock}>
+      <View style={[styles.lockShackle, { borderColor: color }]} />
+      <View style={[styles.lockBody, { backgroundColor: color }]} />
+    </View>
   );
 }
 
@@ -802,16 +1033,54 @@ function catalogTexts(catalog: ProductionMembershipPlanCatalog): string[] {
 }
 
 const styles = StyleSheet.create({
-  content: { padding: 20, gap: 16 },
-  section: { gap: 12 },
-  title: { fontFamily: 'Inter_700Bold', fontSize: 24 },
-  planName: { fontFamily: 'Inter_700Bold', fontSize: 16 },
-  body: { fontFamily: 'Inter_400Regular', fontSize: 14, lineHeight: 20 },
-  terms: { maxHeight: 180 },
-  card: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 6 },
-  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontFamily: 'Inter_400Regular', fontSize: 16 },
-  familyRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  review: { borderRadius: 14, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  reviewText: { fontFamily: 'Inter_700Bold', fontSize: 16 },
-  link: { fontFamily: 'Inter_600SemiBold', fontSize: 15, marginTop: 8 },
+  content: { paddingHorizontal: 20, paddingTop: 20, gap: 16 },
+  section: { gap: 16 },
+  loading: { marginTop: 24 },
+  title: { fontFamily: 'Inter_700Bold', fontSize: 26, lineHeight: 32 },
+  body: { fontFamily: 'Inter_400Regular', fontSize: 15, lineHeight: 21 },
+  caption: { fontFamily: 'Inter_400Regular', fontSize: 13, lineHeight: 18 },
+  rowTitle: { fontFamily: 'Inter_600SemiBold', fontSize: 15, lineHeight: 20 },
+  card: { borderWidth: 1, borderRadius: 18, padding: 16, gap: 10 },
+  planRow: { flexDirection: 'row', gap: 12 },
+  planOption: { flex: 1, borderWidth: 2, borderRadius: 16, paddingVertical: 14, paddingHorizontal: 14, gap: 4, minHeight: 64 },
+  planOptionName: { fontFamily: 'Inter_700Bold', fontSize: 16 },
+  hero: { borderRadius: 22, padding: 22, gap: 6 },
+  eyebrow: { fontFamily: 'Inter_600SemiBold', fontSize: 11, letterSpacing: 1.6 },
+  heroName: { fontFamily: 'Inter_700Bold', fontSize: 28, lineHeight: 34 },
+  heroPrice: { fontFamily: 'Inter_600SemiBold', fontSize: 18, lineHeight: 24 },
+  heroFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: StyleSheet.hairlineWidth, marginTop: 12, paddingTop: 12 },
+  heroDate: { fontFamily: 'Inter_600SemiBold', fontSize: 14 },
+  group: { borderWidth: 1, borderRadius: 18, paddingHorizontal: 16 },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14 },
+  toggleText: { flex: 1, gap: 2 },
+  rowDivider: { borderTopWidth: StyleSheet.hairlineWidth },
+  codes: { gap: 10, paddingVertical: 14 },
+  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontFamily: 'Inter_400Regular', fontSize: 16, minHeight: 48 },
+  summaryRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
+  totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, paddingTop: 12 },
+  total: { fontFamily: 'Inter_700Bold', fontSize: 28, lineHeight: 34, flexShrink: 1, textAlign: 'right' },
+  termsRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 4 },
+  checkbox: { width: 24, height: 24, borderRadius: 7, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  checkmark: { fontFamily: 'Inter_700Bold', fontSize: 14, lineHeight: 16 },
+  termsText: { flex: 1, fontFamily: 'Inter_400Regular', fontSize: 14, lineHeight: 20 },
+  inlineLink: { fontFamily: 'Inter_600SemiBold', textDecorationLine: 'underline' },
+  ctaBlock: { gap: 10 },
+  primary: { borderRadius: 16, minHeight: 54, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
+  primarySpinner: { marginRight: 2 },
+  primaryText: { fontFamily: 'Inter_700Bold', fontSize: 16 },
+  secureRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  secureText: { fontFamily: 'Inter_500Medium', fontSize: 12 },
+  lock: { width: 10, height: 12, alignItems: 'center' },
+  lockShackle: { width: 7, height: 6, borderWidth: 1.5, borderBottomWidth: 0, borderTopLeftRadius: 4, borderTopRightRadius: 4 },
+  lockBody: { width: 10, height: 6, borderRadius: 1.5 },
+  textLink: { alignSelf: 'flex-start', paddingVertical: 6, minHeight: 32, justifyContent: 'center' },
+  link: { fontFamily: 'Inter_600SemiBold', fontSize: 15 },
+  flex: { flex: 1 },
+  errorCard: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  errorRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 4 },
+  skeleton: { height: 14, borderRadius: 7 },
+  skeletonTotal: { width: '36%', height: 28, borderRadius: 10 },
+  sheet: { flex: 1 },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingTop: 20, paddingBottom: 12, borderBottomWidth: StyleSheet.hairlineWidth },
+  sheetBody: { padding: 20 },
 });

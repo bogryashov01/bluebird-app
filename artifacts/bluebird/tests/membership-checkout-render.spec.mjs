@@ -96,9 +96,16 @@ test('Base-to-Plus checkout renders without an update loop or repeated membershi
     const after = await page.evaluate(() => ({ ...window.__checkoutCalls }));
 
     assert.equal(errors.filter((text) => /Maximum update depth/i.test(text)).length, 0, errors.join('\n'));
-    // The upgrade review renders while the mobile payment gate is closed.
-    assert.equal(await page.getByText('Review price').count(), 1);
-    assert.equal(await page.getByText('payment-phase:unavailable').count(), 1);
+    // No manual price step. The payment CTA is always shown, and stays
+    // disabled without a server quote and accepted terms.
+    assert.equal(await page.getByText('Review price').count(), 0);
+    assert.equal(await page.getByText('payment-phase:unavailable').count(), 0);
+    assert.equal(await page.getByText('Continue to payment').count(), 1);
+    assert.equal(
+      await page.locator('[data-testid="membership-checkout-continue-payment"]').getAttribute('aria-disabled'),
+      'true',
+    );
+    assert.equal(await page.locator('[data-testid="membership-checkout-accept-terms"]').count(), 1);
     // Upgrade renewal starts opted out.
     assert.equal(await page.getByText('Renew as Plus at the end of this term').count(), 1);
     assert.match(await page.locator('body').innerText(), /won’t renew automatically/);
