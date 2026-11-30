@@ -192,6 +192,20 @@ function ClerkAuthForm({
       setErrorStage(result.stage);
       return;
     }
+    if (result.nextStep === 'signed-in') {
+      // Clerk finished the sign-up on create (phone already verified on this
+      // client); the session is active.
+      logClerkStartupDiagnostic({
+        event: 'sign_in_completed',
+        production: CLERK_AUTH_CONFIGURATION.environment === 'production',
+        providerMounted,
+      });
+      navigateToClerkSignedIn(providerMounted, () => {
+        setErrorStage('navigation');
+        setError('You’re signed in, but we couldn’t open your account. Try again.');
+      });
+      return;
+    }
     setCode('');
     setPhone(result.phoneNumber);
     setFlowMode(result.mode ?? 'sign-in');

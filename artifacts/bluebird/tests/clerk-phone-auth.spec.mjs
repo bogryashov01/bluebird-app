@@ -403,6 +403,41 @@ test("only Clerk's explicit account-not-found response starts sign-up and reques
     "sign-out",
   ]);
 
+  // Re-registration after account deletion: this client already verified the
+  // phone, so Clerk completes the sign-up on create. Keep that session.
+  const verifiedSignUpFixture = makeResources({
+    createSignInError: {
+      status: 422,
+      code: "api_response_error",
+      errors: [{ code: "form_identifier_not_found" }],
+    },
+    signUpCreateResult: {
+      status: "complete",
+      createdSessionId: "mock-session-id",
+      verifications: { phoneNumber: { status: "verified" } },
+      preparePhoneNumberVerification: async () => {
+        throw new Error("SMS preparation should not run");
+      },
+    },
+  });
+  const verifiedSignUp = await beginClerkPhoneAuth(
+    "sign-in",
+    "+15555550199",
+    verifiedSignUpFixture.actions,
+  );
+  assert.deepEqual(verifiedSignUp, {
+    ok: true,
+    nextStep: "signed-in",
+    mode: "sign-up",
+    phoneNumber: "+15555550199",
+  });
+  assert.equal(verifiedSignUpFixture.getActivationCalls(), 1);
+  assert.deepEqual(verifiedSignUpFixture.calls.map(([name]) => name), [
+    "create-sign-in",
+    "create-sign-up",
+    "set-active",
+  ]);
+
   const topLevelCodeFixture = makeResources({
     createSignInError: { status: 422, code: "form_identifier_not_found" },
   });

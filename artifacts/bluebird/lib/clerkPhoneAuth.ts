@@ -18,7 +18,11 @@ export interface ClerkPhoneAuthAttempt {
 
 export interface ClerkPhoneAuthActions {
   startSignIn: (phoneNumber: string) => Promise<ClerkPhoneAuthAttempt>;
-  startSignUp: (phoneNumber: string) => Promise<void>;
+  /**
+   * Resolves with the session id when Clerk finishes the sign-up on create,
+   * which happens when this client already verified the phone number.
+   */
+  startSignUp: (phoneNumber: string) => Promise<{ completedSessionId: string | null }>;
   resendSignIn: () => Promise<void>;
   resendSignUp: () => Promise<void>;
   attemptSignIn: (code: string) => Promise<ClerkPhoneAuthAttempt>;
@@ -150,6 +154,15 @@ export function createClerkPhoneAuthActions(input: {
         () => input.signUp.create({ phoneNumber }),
         input.diagnostics,
       );
+      if (
+        attempt.status === 'complete' &&
+        attempt.createdSessionId &&
+        attempt.verifications?.phoneNumber?.status === 'verified'
+      ) {
+        // This client already verified the phone, so Clerk completed the
+        // sign-up on create. Keep that session instead of discarding it.
+        return { completedSessionId: attempt.createdSessionId };
+      }
       if (attempt.status === 'complete') {
         await closeUnexpectedSession();
         throw new ClerkPhoneAuthStageError('response', Object.assign(
@@ -162,6 +175,7 @@ export function createClerkPhoneAuthActions(input: {
         () => attempt.preparePhoneNumberVerification({ strategy: 'phone_code' }),
         input.diagnostics,
       );
+      return { completedSessionId: null };
     },
     resendSignIn: async () => {
       const phoneNumberId = getRequiredPhoneNumberId(input.signIn.supportedFirstFactors);
@@ -237,7 +251,8 @@ export type ClerkPhoneAuthStartResult =
   | ClerkPhoneAuthFailure
   | {
       ok: true;
-      nextStep: 'code';
+      /** 'signed-in': Clerk completed the sign-up and the session is active. */
+      nextStep: 'code' | 'signed-in';
       mode?: ClerkPhoneAuthMode;
       phoneNumber: string;
       verificationPending?: boolean;
@@ -599,8 +614,7 @@ export async function beginClerkPhoneAuth(
         attempt = await actions.startSignIn(phoneNumber);
       } catch (error) {
         if (!isExplicitMissingIdentifierError(error)) throw error;
-        await actions.startSignUp(phoneNumber);
-        return { ok: true, nextStep: 'code', mode: 'sign-up', phoneNumber };
+        return { ...(await startSignUpAndActivate(phoneNumber, actions)), mode: 'sign-up' };
       }
       const verificationPending =
         attempt.status === 'needs_first_factor' &&
@@ -619,8 +633,7 @@ export async function beginClerkPhoneAuth(
         verificationPending,
       };
     }
-    await actions.startSignUp(phoneNumber);
-    return { ok: true, nextStep: 'code', phoneNumber };
+    return await startSignUpAndActivate(phoneNumber, actions);
   } catch (error) {
     return {
       ok: false,
@@ -628,6 +641,18 @@ export async function beginClerkPhoneAuth(
       message: getClerkAuthErrorMessage(error, mode, 'create'),
     };
   }
+}
+
+async function startSignUpAndActivate(
+  phoneNumber: string,
+  actions: ClerkPhoneAuthActions,
+): Promise<Extract<ClerkPhoneAuthStartResult, { ok: true }>> {
+  const { completedSessionId } = await actions.startSignUp(phoneNumber);
+  if (completedSessionId) {
+    await actions.setActive(completedSessionId);
+    return { ok: true, nextStep: 'signed-in', phoneNumber };
+  }
+  return { ok: true, nextStep: 'code', phoneNumber };
 }
 
 /**
