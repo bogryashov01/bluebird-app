@@ -261,6 +261,13 @@ export function membershipHandoffRequiresNewQuote(error: unknown): boolean {
   return (error as { serverCode?: string | null })?.serverCode === 'membership_price_changed';
 }
 
+/**
+ * Shown when the handoff returned 2xx but its body could not be read. The
+ * server may have created an activation attempt, so checkout is not restarted.
+ */
+export const MEMBERSHIP_HANDOFF_UNREADABLE_RESPONSE_MESSAGE =
+  'Bluebird may have started your checkout, but the app couldn’t read the response. No card details were collected. Please don’t start a new checkout; contact Bluebird support so we can check it.';
+
 export function membershipMobileHandoffErrorMessage(error: unknown): string {
   if (error instanceof MembershipMobileHandoffUnavailableError) return error.message;
   if (error instanceof MembershipMobileHandoffUrlError) return error.message;

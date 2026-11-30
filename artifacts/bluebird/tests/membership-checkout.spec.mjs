@@ -684,3 +684,18 @@ test("expired and canceled former members get purchase checkout", () => {
   // The payment gate only controls payment; the entry stays visible while it is closed.
   assert.equal(membershipCheckoutEntry({ membership: { isMember: false, tier: null, status: null }, availability })?.mode, "purchase");
 });
+
+test("an unreadable 2xx handoff response blocks a new checkout because an attempt may exist", () => {
+  const source = readFileSync(resolve(projectRoot, "app/membership/checkout.tsx"), "utf8");
+  // The handoff status is captured so a parse failure after 2xx is not treated as "nothing created".
+  assert.match(source, /onResponseStatus: \(status\) => \{ handoffHttpStatus = status; \}/);
+  assert.ok(source.includes("const unreadableAcceptedResponse = !attemptCreated && isSuccessfulHttpStatus(handoffHttpStatus);"));
+  assert.ok(source.includes("const next = attemptCreated || unreadableAcceptedResponse ? 'unknown' : 'unavailable';"));
+  assert.ok(source.includes("MEMBERSHIP_HANDOFF_UNREADABLE_RESPONSE_MESSAGE"));
+  // 'unknown' is not a phase that offers a new checkout.
+  assert.match(source, /NEW_CHECKOUT_PHASES[^=]*= new Set\(\['unavailable', 'declined', 'canceled'\]\)/);
+  // The Development log carries status and codes only, never the checkout URL.
+  const log = source.slice(source.indexOf("console.warn('[membership-handoff] failed'"));
+  const logBody = log.slice(0, log.indexOf("});"));
+  assert.doesNotMatch(logBody, /handoffUrl|url/i);
+});

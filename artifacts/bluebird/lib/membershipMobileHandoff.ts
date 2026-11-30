@@ -27,6 +27,7 @@ export {
   membershipMobileHandoffAllowed,
   membershipHandoffRequiresNewQuote,
   membershipMobileHandoffErrorMessage,
+  MEMBERSHIP_HANDOFF_UNREADABLE_RESPONSE_MESSAGE,
   membershipMobileHandoffPhaseCopy,
   parseMembershipMobileCheckoutReturnUrl,
   parseMembershipMobileHandoffResponse,

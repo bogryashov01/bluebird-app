@@ -46,6 +46,7 @@ import {
   membershipHandoffRequiresNewQuote,
   membershipMobileHandoffAllowed,
   membershipMobileHandoffErrorMessage,
+  MEMBERSHIP_HANDOFF_UNREADABLE_RESPONSE_MESSAGE,
   openMembershipMobileHandoffBrowser,
   persistMembershipActivationAttempt,
   resolveMembershipHandoffPhase,
@@ -422,6 +423,9 @@ export default function MembershipCheckoutScreen() {
     handoffLock.current = true;
     const requestedClerkUserId = loadState.clerkUserId;
     let attemptCreated = false;
+    // A 2xx means the server may have created an attempt even if the app
+    // could not read the response.
+    let handoffHttpStatus: number | null = null;
     setHandoffBusy(true);
     setHandoffError(null);
     lastPhase.current = 'processing';
@@ -437,7 +441,9 @@ export default function MembershipCheckoutScreen() {
         previewedFinalAmountCents: quote.finalAmountCents,
         previewedDiscountPercent: quote.discountPercent,
         tosAcceptance: acceptance,
-      }, paymentConfig);
+      }, paymentConfig, {
+        onResponseStatus: (status) => { handoffHttpStatus = status; },
+      });
       if (currentClerkUserId.current !== requestedClerkUserId) return;
       attemptCreated = true;
       await persistMembershipActivationAttempt({
@@ -479,7 +485,21 @@ export default function MembershipCheckoutScreen() {
       }
     } catch (error) {
       if (currentClerkUserId.current !== requestedClerkUserId) return;
-      setHandoffError(membershipMobileHandoffErrorMessage(error));
+      const unreadableAcceptedResponse = !attemptCreated && isSuccessfulHttpStatus(handoffHttpStatus);
+      if (__DEV__) {
+        const typed = error as { name?: string; code?: string; serverCode?: string | null; field?: string };
+        // Status and codes only. The checkout URL and its fragment are never logged.
+        console.warn('[membership-handoff] failed', {
+          httpStatus: handoffHttpStatus,
+          name: typed?.name ?? null,
+          code: typed?.code ?? null,
+          serverCode: typed?.serverCode ?? null,
+          field: typed?.field ?? null,
+        });
+      }
+      setHandoffError(unreadableAcceptedResponse
+        ? MEMBERSHIP_HANDOFF_UNREADABLE_RESPONSE_MESSAGE
+        : membershipMobileHandoffErrorMessage(error));
       if (membershipHandoffRequiresNewQuote(error)) {
         // HTTP 409 membership_price_changed: the old quote and consent no
         // longer apply.
@@ -489,7 +509,7 @@ export default function MembershipCheckoutScreen() {
       }
       // Without a created attempt no checkout page was opened, so starting
       // again cannot duplicate a payment. Otherwise keep the attempt blocked.
-      const next = attemptCreated ? 'unknown' : 'unavailable';
+      const next = attemptCreated || unreadableAcceptedResponse ? 'unknown' : 'unavailable';
       lastPhase.current = next;
       setPaymentPhase(next);
     } finally {
@@ -767,6 +787,10 @@ export default function MembershipCheckoutScreen() {
       ) : null}
     </ScrollView>
   );
+}
+
+function isSuccessfulHttpStatus(status: number | null): boolean {
+  return status !== null && status >= 200 && status < 300;
 }
 
 function catalogTexts(catalog: ProductionMembershipPlanCatalog): string[] {
