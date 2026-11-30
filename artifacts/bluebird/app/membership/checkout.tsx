@@ -104,7 +104,13 @@ export default function MembershipCheckoutScreen() {
   const params = useLocalSearchParams<{ activationAttemptId?: string; resumed?: string }>();
   const { authMode, demoMode } = useAuth();
   const clerkSession = useClerkAuthSnapshot();
-  const configuration = getMainBluebirdApiConfigurationOrNull();
+  // getMainBluebirdApiConfigurationOrNull() returns a new object on every
+  // call. refreshAuthoritativePaymentState and the load effect depend on it,
+  // so an unstable value re-ran the load effect after every render; its
+  // setLoadState({ kind: 'loading' }) then caused the next render ("Maximum
+  // update depth exceeded"). The configuration comes from build-time
+  // environment values, so one instance per screen is correct.
+  const configuration = React.useMemo(() => getMainBluebirdApiConfigurationOrNull(), []);
   const plansQuery = useProductionMembershipPlans({ enabled: !demoMode && authMode === 'clerk' });
   const [loadState, setLoadState] = React.useState<LoadState>({ kind: 'loading' });
   const [attempt, setAttempt] = React.useState(0);
