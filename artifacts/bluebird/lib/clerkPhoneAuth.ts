@@ -614,7 +614,16 @@ export async function beginClerkPhoneAuth(
         attempt = await actions.startSignIn(phoneNumber);
       } catch (error) {
         if (!isExplicitMissingIdentifierError(error)) throw error;
-        return { ...(await startSignUpAndActivate(phoneNumber, actions)), mode: 'sign-up' };
+        try {
+          return { ...(await startSignUpAndActivate(phoneNumber, actions)), mode: 'sign-up' };
+        } catch (signUpError) {
+          if (!isSignUpCompletedWithoutVerifiedPhone(signUpError)) throw signUpError;
+          // Clerk created the account on create but did not report a verified
+          // phone, so that session was signed out. The account now exists:
+          // continue once with the normal sign-in SMS instead of asking the
+          // member to press the button again. Only this one SMS is sent.
+          attempt = await startSignInAfterCompletedSignUp(phoneNumber, actions, signUpError);
+        }
       }
       const verificationPending =
         attempt.status === 'needs_first_factor' &&
@@ -640,6 +649,24 @@ export async function beginClerkPhoneAuth(
       stage: getFailureStage(error, 'create'),
       message: getClerkAuthErrorMessage(error, mode, 'create'),
     };
+  }
+}
+
+function isSignUpCompletedWithoutVerifiedPhone(error: unknown): boolean {
+  return getClerkErrorCode(unwrapStageError(error)) === 'phone_verification_not_started';
+}
+
+async function startSignInAfterCompletedSignUp(
+  phoneNumber: string,
+  actions: ClerkPhoneAuthActions,
+  signUpError: unknown,
+): Promise<ClerkPhoneAuthAttempt> {
+  try {
+    return await actions.startSignIn(phoneNumber);
+  } catch (error) {
+    // No account to sign in to: keep the original sign-up error.
+    if (isExplicitMissingIdentifierError(error)) throw signUpError;
+    throw error;
   }
 }
 

@@ -397,11 +397,85 @@ test("only Clerk's explicit account-not-found response starts sign-up and reques
   assert.match(completedSignUp.message, /couldn’t text that number/i);
   assert.equal(completedSignUp.message.includes("+15555550199"), false);
   assert.equal(completedSignUpFixture.getActivationCalls(), 0);
+  // The unverified session is closed and no SMS is sent. One sign-in lookup
+  // follows; with no account it keeps the original error.
   assert.deepEqual(completedSignUpFixture.calls.map(([name]) => name), [
     "create-sign-in",
     "create-sign-up",
     "sign-out",
+    "create-sign-in",
   ]);
+
+  // Re-registration after account deletion (first press): Clerk creates the
+  // account on create without reporting a verified phone. The session is
+  // closed, and the same press continues with one normal sign-in SMS.
+  const recoveryOverrides = {
+    createSignInError: {
+      status: 422,
+      code: "api_response_error",
+      errors: [{ code: "form_identifier_not_found" }],
+    },
+    signUpCreateResult: {
+      status: "complete",
+      createdSessionId: "mock-session-id",
+      verifications: { phoneNumber: { status: null } },
+      preparePhoneNumberVerification: async () => {
+        throw new Error("SMS preparation should not run");
+      },
+    },
+  };
+  const recoveryFixture = makeResources(recoveryOverrides);
+  const recoveryActions = {
+    ...recoveryFixture.actions,
+    startSignUp: async (phoneNumber) => {
+      try {
+        return await recoveryFixture.actions.startSignUp(phoneNumber);
+      } finally {
+        // Clerk now has the account, so the next sign-in lookup finds it.
+        recoveryOverrides.createSignInError = null;
+      }
+    },
+  };
+  const recovered = await beginClerkPhoneAuth("sign-in", "+15555550199", recoveryActions);
+  assert.deepEqual(recovered, {
+    ok: true,
+    nextStep: "code",
+    phoneNumber: "+15555550199",
+    verificationPending: true,
+  });
+  assert.equal(recoveryFixture.getActivationCalls(), 0, "the unverified session is never activated");
+  assert.deepEqual(recoveryFixture.calls.map(([name]) => name), [
+    "create-sign-in",
+    "create-sign-up",
+    "sign-out",
+    "create-sign-in",
+    "prepare-sign-in-code",
+  ]);
+  assert.equal(
+    recoveryFixture.calls.filter(([name]) => name.startsWith("prepare-")).length,
+    1,
+    "exactly one SMS is requested",
+  );
+
+  // A genuine Clerk error on the follow-up sign-in is reported, not hidden.
+  const rateLimitedOverrides = {
+    signUpCreateResult: recoveryOverrides.signUpCreateResult,
+    createSignInError: { status: 422, code: "api_response_error", errors: [{ code: "form_identifier_not_found" }] },
+  };
+  const rateLimitedFixture = makeResources(rateLimitedOverrides);
+  const rateLimited = await beginClerkPhoneAuth("sign-in", "+15555550199", {
+    ...rateLimitedFixture.actions,
+    startSignUp: async (phoneNumber) => {
+      try {
+        return await rateLimitedFixture.actions.startSignUp(phoneNumber);
+      } finally {
+        rateLimitedOverrides.createSignInError = { status: 429, errors: [{ code: "too_many_requests" }] };
+      }
+    },
+  });
+  assert.equal(rateLimited.ok, false);
+  assert.doesNotMatch(rateLimited.message, /couldn’t text that number/i);
+  assert.equal(rateLimitedFixture.calls.filter(([name]) => name.startsWith("prepare-")).length, 0);
 
   // Re-registration after account deletion: this client already verified the
   // phone, so Clerk completes the sign-up on create. Keep that session.
