@@ -946,6 +946,28 @@ test("profile GET remains strict while profile PUT parses CurrentUser without up
   assert.equal(failedStatus, 503);
 });
 
+test("the Production handoff success contract parses through the client without a schema error", async () => {
+  const body = {
+    handoffUrl: "https://bluebirdjets.com/mobile-checkout#handoff=SYNTHETIC_ONE_TIME_CODE",
+    activationAttemptId: "123e4567-e89b-42d3-a456-426614174000",
+    expiresAt: "2026-11-30T20:39:46.560Z",
+  };
+  let status = null;
+  const client = makeClient(async (_url, init) => {
+    assert.equal(init.method, "POST");
+    return jsonResponse(body, 200);
+  });
+  const handoff = await client.createMembershipMobileCheckoutHandoff({
+    tier: "base",
+    previewedFinalAmountCents: 399500,
+    tosAcceptance: { accepted: true, version: "1.2" },
+  }, { provider: "epd", mobileCheckout: { enabled: true, code: null } }, {
+    onResponseStatus: (value) => { status = value; },
+  });
+  assert.equal(status, 200);
+  assert.deepEqual(handoff, body);
+});
+
 test("profile PUT accepts the Production write projection without balances and still validates balances when present", async () => {
   const { upgradeCreditBalances, ...withoutCredits } = profile;
   const writeProjection = {

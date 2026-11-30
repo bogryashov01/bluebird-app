@@ -699,3 +699,52 @@ test("an unreadable 2xx handoff response blocks a new checkout because an attemp
   const logBody = log.slice(0, log.indexOf("});"));
   assert.doesNotMatch(logBody, /handoffUrl|url/i);
 });
+
+// Production backend contract: https://bluebirdjets.com/mobile-checkout#handoff=ONE_TIME_CODE
+const productionHandoffResponse = {
+  handoffUrl: "https://bluebirdjets.com/mobile-checkout#handoff=SYNTHETIC_ONE_TIME_CODE",
+  activationAttemptId: "123e4567-e89b-42d3-a456-426614174000",
+  expiresAt: "2026-11-30T20:39:46.560Z",
+};
+
+test("the Production handoff URL with the exact /mobile-checkout path and a #handoff fragment is accepted and opened", async () => {
+  assert.equal(isValidMembershipHandoffUrl(productionHandoffResponse.handoffUrl), true);
+  assert.equal(isValidMembershipHandoffUrl("https://bluebirdjets.com/mobile-checkout"), true);
+  assert.equal(isValidMembershipHandoffUrl("https://bluebirdjets.com/mobile-checkout/"), true);
+
+  const parsed = parseMembershipMobileHandoffResponse(productionHandoffResponse);
+  assert.deepEqual(parsed, productionHandoffResponse, "the fragment and expiresAt are preserved unchanged");
+
+  const opened = [];
+  assert.equal(await openMembershipMobileHandoffBrowser(parsed.handoffUrl, async (url) => { opened.push(url); }), "opened");
+  assert.deepEqual(opened, [productionHandoffResponse.handoffUrl]);
+});
+
+test("handoff URL validation still rejects lookalike paths, other hosts, http, and credentials", async () => {
+  for (const url of [
+    "https://bluebirdjets.com/mobile-checkoutx#handoff=X",
+    "https://bluebirdjets.com/mobile-checkout-evil#handoff=X",
+    "https://bluebirdjets.com/mobile#handoff=X",
+    "https://bluebirdjets.com/#handoff=X",
+    "https://www.bluebirdjets.com/mobile-checkout#handoff=X",
+    "https://bluebirdjets.com.evil.example/mobile-checkout#handoff=X",
+    "https://evil.example/mobile-checkout#handoff=X",
+    "http://bluebirdjets.com/mobile-checkout#handoff=X",
+    "https://user:pass@bluebirdjets.com/mobile-checkout#handoff=X",
+    "bluebird://mobile-checkout#handoff=X",
+    "not a url",
+  ]) {
+    assert.equal(isValidMembershipHandoffUrl(url), false, url);
+    assert.throws(
+      () => parseMembershipMobileHandoffResponse({ ...productionHandoffResponse, handoffUrl: url }),
+      MembershipMobileHandoffUrlError,
+      url,
+    );
+  }
+  const opened = [];
+  await assert.rejects(
+    openMembershipMobileHandoffBrowser("https://evil.example/mobile-checkout#handoff=X", async (url) => { opened.push(url); }),
+    MembershipMobileHandoffUrlError,
+  );
+  assert.deepEqual(opened, []);
+});

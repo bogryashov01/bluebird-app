@@ -14,6 +14,7 @@ import {
 export const MEMBERSHIP_MOBILE_CHECKOUT_HANDOFF_PATH = '/membership/mobile-checkout/handoff';
 export const MEMBERSHIP_ACTIVATION_ATTEMPT_BY_ID_PATH = '/membership/activation-attempt';
 
+export const MEMBERSHIP_MOBILE_CHECKOUT_PATH = '/mobile-checkout';
 export const MEMBERSHIP_MOBILE_CHECKOUT_RETURN_PATH = '/mobile-checkout/return';
 export const MEMBERSHIP_MOBILE_CHECKOUT_RETURN_HOST = 'bluebirdjets.com';
 
@@ -141,7 +142,12 @@ export function isValidMembershipHandoffUrl(value: string): boolean {
   if (url.protocol !== 'https:') return false;
   if (url.username || url.password) return false;
   if (url.hostname !== MEMBERSHIP_MOBILE_CHECKOUT_RETURN_HOST) return false;
-  if (!url.pathname.startsWith('/mobile-checkout/')) return false;
+  // Production returns https://bluebirdjets.com/mobile-checkout#handoff=CODE,
+  // so the exact /mobile-checkout path is valid, as are paths below it.
+  // Prefix lookalikes such as /mobile-checkout-x are not.
+  if (url.pathname !== MEMBERSHIP_MOBILE_CHECKOUT_PATH && !url.pathname.startsWith(`${MEMBERSHIP_MOBILE_CHECKOUT_PATH}/`)) {
+    return false;
+  }
   return true;
 }
 
