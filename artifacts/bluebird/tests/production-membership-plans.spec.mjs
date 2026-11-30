@@ -121,7 +121,7 @@ assert.deepEqual(mapped.availability, {
 });
 assert.equal(
   productionPlanPurchaseNotice(mapped.availability),
-  "Membership purchases are currently unavailable.",
+  "Purchases cannot be completed in this app yet.",
 );
 assert.deepEqual(mapped.plans.map((plan) => plan.tier), ["base", "plus"]);
 assert.equal(mapped.plans.some((plan) => plan.tier === "concierge"), false);

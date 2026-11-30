@@ -255,11 +255,14 @@ export function readPlanInternationalUnlimited(
   return feature.values[tier] === true;
 }
 
+/**
+ * Membership signup copy follows signupsEnabled. buyNowEnabled is the separate
+ * Buy-It-Now catalog flag and does not decide membership purchases.
+ */
 export function productionPlanPurchaseNotice(
   availability: ProductionPlanAvailability,
 ): string {
   if (!availability.signupsEnabled) return 'Membership signups are currently unavailable.';
-  if (!availability.buyNowEnabled) return 'Membership purchases are currently unavailable.';
   return 'Purchases cannot be completed in this app yet.';
 }
 

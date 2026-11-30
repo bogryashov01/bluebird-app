@@ -137,6 +137,15 @@ test("central Clerk resolution states gate member screens and distinguish outcom
   assert.equal(shouldRedirectClerkRoute(["(auth)", "onboarding"], false), true);
   assert.equal(shouldRedirectClerkRoute(["account", "bluebird-profile"], false), false);
   assert.equal(shouldRedirectClerkRoute(["membership", "plans"], false), false);
+  assert.equal(shouldRedirectClerkRoute(["membership", "checkout"], false, true), false);
+  assert.equal(shouldRedirectClerkRoute(["membership", "checkout"], false, false), true);
+  assert.equal(shouldRedirectClerkRoute(["membership", "checkout", "extra"], false, true), true);
+  // Browser checkout return: authenticated non-members, including a cold start
+  // before member resolution finishes, reach the forwarding screen.
+  assert.equal(shouldRedirectClerkRoute(["mobile-checkout", "return"], false, true), false);
+  assert.equal(shouldRedirectClerkRoute(["mobile-checkout", "return"], false, false), false);
+  assert.equal(shouldRedirectClerkRoute(["mobile-checkout", "return", "extra"], false, true), true);
+  assert.equal(shouldRedirectClerkRoute(["mobile-checkout", "pay"], false, true), true);
   assert.equal(shouldRedirectClerkRoute(["membership", "join"], false), true);
   assert.equal(shouldRedirectClerkRoute(["account", "personal-info"], false), true);
   assert.equal(shouldRedirectClerkRoute(["account", "personal-info"], false, true), false);

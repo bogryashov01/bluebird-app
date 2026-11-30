@@ -1485,3 +1485,102 @@ test('membership waits to load, then separates an empty account from an error', 
     load: 'loaded',
   }), 'ready');
 });
+
+test('Task #1901 renewal state: recurring EPD subscription, scheduled Plus renewal, expiry, pending, older backend', () => {
+  const common = { scheduledTierChange: null, recentEvents: [], currentPeriodEnd: '2027-01-15T00:00:00.000Z' };
+  const show = (raw, account = { resolved: true, isMember: true, memberTier: raw.tier }) => {
+    const membership = adaptProductionMembershipForDashboard(raw);
+    assert.ok(membership, 'contract fixture must adapt');
+    return presentMembershipDashboard({ signedIn: true, membership, account });
+  };
+
+  // Active Base with recurring renewal.
+  const recurring = show({
+    ...common, isMember: true, tier: 'base', status: 'active', paymentStatus: 'succeeded',
+    cancelAtPeriodEnd: false, canResume: true, epdSubscriptionActive: true, scheduledRenewalIntent: null,
+  });
+  assert.equal(recurring.tierBadge, 'Base Member');
+  assert.equal(recurring.renewalLine, 'Renews automatically on Jan 15, 2027.');
+  assert.equal(recurring.canCancelScheduledRenewal, false);
+
+  // Active Plus with a scheduled renewal intent: never shown as a recurring subscription.
+  const intent = { tier: 'plus', at: '2027-01-15T00:00:00.000Z', status: 'scheduled', cancelable: true, family: false };
+  const scheduled = show({
+    ...common, isMember: true, tier: 'plus', status: 'active', paymentStatus: 'succeeded',
+    cancelAtPeriodEnd: false, canResume: false, epdSubscriptionActive: false, scheduledRenewalIntent: intent,
+  });
+  assert.equal(scheduled.renewalLine, 'Plus renewal scheduled on Jan 15, 2027. Bluebird charges for the new term then.');
+  assert.doesNotMatch(scheduled.renewalLine, /automatically/);
+  assert.equal(scheduled.canCancelScheduledRenewal, true);
+  const notCancelable = show({
+    ...common, isMember: true, tier: 'plus', status: 'active', paymentStatus: 'succeeded',
+    cancelAtPeriodEnd: false, canResume: false, epdSubscriptionActive: false,
+    scheduledRenewalIntent: { ...intent, cancelable: false },
+  });
+  assert.equal(notCancelable.canCancelScheduledRenewal, false);
+  const expected = {
+    processing: 'Plus renewal payment on Jan 15, 2027 is being processed.',
+    pending: 'Plus renewal payment on Jan 15, 2027 is being processed.',
+    failed: 'Plus renewal payment on Jan 15, 2027 didn’t go through. Contact Bluebird about your renewal.',
+    manual_review: 'Plus renewal on Jan 15, 2027 is being reviewed by Bluebird.',
+  };
+  for (const [status, line] of Object.entries(expected)) {
+    const view = show({
+      ...common, isMember: true, tier: 'plus', status: 'active', paymentStatus: 'succeeded',
+      cancelAtPeriodEnd: false, canResume: false, epdSubscriptionActive: false,
+      scheduledRenewalIntent: { ...intent, status, cancelable: true },
+    });
+    assert.equal(view.renewalLine, line);
+    // Only a still-scheduled renewal can be cancelled.
+    assert.equal(view.canCancelScheduledRenewal, false);
+  }
+  const family = show({
+    ...common, isMember: true, tier: 'plus', status: 'active', paymentStatus: 'succeeded',
+    cancelAtPeriodEnd: false, canResume: false, epdSubscriptionActive: false,
+    scheduledRenewalIntent: { ...intent, family: true },
+  });
+  assert.match(family.renewalLine, /^Plus Family renewal scheduled/);
+  // A malformed intent status is rejected, not guessed.
+  assert.equal(adaptProductionMembershipForDashboard({
+    ...common, isMember: true, tier: 'plus', status: 'active', paymentStatus: 'succeeded',
+    cancelAtPeriodEnd: false, epdSubscriptionActive: false, scheduledRenewalIntent: { ...intent, status: 'active' },
+  }), null);
+
+  // Membership without auto-renewal.
+  const nonRenewing = show({
+    ...common, isMember: true, tier: 'base', status: 'active', paymentStatus: 'succeeded',
+    cancelAtPeriodEnd: false, canResume: false, epdSubscriptionActive: false, scheduledRenewalIntent: null,
+  });
+  assert.equal(nonRenewing.renewalLine, 'Doesn’t renew automatically. Current term ends Jan 15, 2027.');
+
+  // Membership scheduled to expire.
+  const expiring = show({
+    ...common, isMember: true, tier: 'plus', status: 'active', paymentStatus: 'succeeded',
+    cancelAtPeriodEnd: true, canResume: true, epdSubscriptionActive: true, scheduledRenewalIntent: null,
+  });
+  assert.equal(expiring.tierBadge, 'Plus Member');
+  assert.equal(expiring.renewalLine, 'Membership ends on Jan 15, 2027 and won’t renew.');
+
+  // Pending payment (isMember false with the ordered tier) is accepted and shown as pending.
+  const pending = show({
+    isMember: false, tier: 'base', status: 'pending_payment', paymentStatus: 'pending',
+    cancelAtPeriodEnd: false, canResume: true, epdSubscriptionActive: false,
+    scheduledRenewalIntent: null, scheduledTierChange: null, recentEvents: [],
+  }, { resolved: true, isMember: false, memberTier: null });
+  assert.equal(pending.tierBadge, 'Payment pending');
+  assert.match(pending.statusNote, /pending/);
+  assert.equal(pending.upgrade, null);
+  assert.equal(adaptProductionMembershipForDashboard({
+    isMember: false, tier: 'base', status: 'active', paymentStatus: 'succeeded', cancelAtPeriodEnd: false, recentEvents: [],
+  }), null);
+
+  // Backend deployed before Task #1901: missing fields never mean cancelled or non-renewing.
+  const legacy = show({
+    ...common, isMember: true, tier: 'base', status: 'active', paymentStatus: 'succeeded', cancelAtPeriodEnd: false,
+  });
+  assert.equal(legacy.renewalLine, 'Current period ends Jan 15, 2027');
+  assert.equal(legacy.canCancelScheduledRenewal, false);
+  assert.equal(adaptProductionMembershipForDashboard({
+    ...common, isMember: true, tier: 'base', status: 'active', paymentStatus: 'succeeded', cancelAtPeriodEnd: false,
+  }).epdSubscriptionActive, null);
+});

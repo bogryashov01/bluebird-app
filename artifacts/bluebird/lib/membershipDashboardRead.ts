@@ -4,6 +4,7 @@ import { getMembershipDataModeConfiguration } from './membershipDataMode';
 import { isNativeProductionAuthTestEnabled } from './nativeAuthTestPolicy';
 import {
   createAuthenticatedProductionApiClient,
+  parseScheduledRenewalIntent,
   ProductionAuthCancelledError,
   ProductionAuthHttpError,
   ProductionAuthInvalidJsonError,
@@ -66,10 +67,31 @@ export function adaptProductionMembershipForDashboard(
   const raw = value as Record<string, unknown>;
   if (typeof raw.isMember !== 'boolean') return null;
   if (raw.tier !== null && !isListed(raw.tier, TIERS)) return null;
-  if (!raw.isMember && raw.tier !== null) return null;
   if (typeof raw.cancelAtPeriodEnd !== 'boolean') return null;
   const status = raw.status === undefined ? null : raw.status;
   if (status !== null && !isListed(status, STATUSES)) return null;
+  // A pending payment reports the ordered tier with isMember false.
+  if (!raw.isMember && raw.tier !== null && status !== 'pending_payment') return null;
+  // Task #1901 fields. The backend deployed before it omits them; a missing
+  // field stays null ("not reported") and never means cancelled or
+  // non-renewing.
+  let epdSubscriptionActive: boolean | null = null;
+  if (raw.epdSubscriptionActive !== undefined) {
+    if (typeof raw.epdSubscriptionActive !== 'boolean') return null;
+    epdSubscriptionActive = raw.epdSubscriptionActive;
+  }
+  let scheduledRenewalIntent: DashboardMembershipProjection['scheduledRenewalIntent'];
+  if (raw.scheduledRenewalIntent === undefined) {
+    scheduledRenewalIntent = undefined;
+  } else if (raw.scheduledRenewalIntent === null) {
+    scheduledRenewalIntent = null;
+  } else {
+    try {
+      scheduledRenewalIntent = parseScheduledRenewalIntent(raw.scheduledRenewalIntent);
+    } catch {
+      return null;
+    }
+  }
   const paymentStatus = raw.paymentStatus === undefined ? null : raw.paymentStatus;
   if (paymentStatus !== null && !isListed(paymentStatus, PAYMENT_STATUSES)) return null;
   const currentPeriodEnd = nullableTimestamp(raw.currentPeriodEnd);
@@ -80,6 +102,9 @@ export function adaptProductionMembershipForDashboard(
     status,
     paymentStatus,
     currentPeriodEnd,
+    cancelAtPeriodEnd: raw.cancelAtPeriodEnd,
+    epdSubscriptionActive,
+    scheduledRenewalIntent,
     skipTheLinePasses: null,
     internationalPassPasses: null,
     skipTheLineUnlimited: null,
@@ -226,6 +251,39 @@ async function readProductionMembership(
     onFetchInitiated: observers.onRequestAttempted,
     onResponseStatus: observers.onHttpStatus,
   });
+}
+
+/**
+ * DELETE /api/membership/plus-renewal-intent (Task #1901). Cancels a
+ * still-scheduled Plus renewal; it never submits a payment. Returns the
+ * updated dashboard membership, or null when Bluebird refused (for example
+ * HTTP 409 while the renewal is being submitted). Callers refresh membership
+ * either way.
+ */
+export async function cancelDashboardPlusRenewalIntent(input: {
+  configuration: MainBluebirdApiConfiguration;
+  getAccessToken: () => Promise<string | null>;
+}): Promise<DashboardMembershipProjection | null> {
+  const api = createAuthenticatedProductionApiClient({
+    environment: input.configuration.environment,
+    baseUrl: input.configuration.apiBaseUrl,
+    tokenProvider: {
+      environment: input.configuration.environment,
+      getVerifiedAccessToken: async () => {
+        const token = await input.getAccessToken();
+        if (typeof token !== 'string' || token.trim() === '' || /\s/.test(token)) return null;
+        return token;
+      },
+    },
+  });
+  try {
+    const membership = await api.cancelMembershipPlusRenewalIntent();
+    return adaptProductionMembershipForDashboard(membership);
+  } catch {
+    return null;
+  } finally {
+    notifyDashboardMembershipChanged();
+  }
 }
 
 async function readProductionProfile(
@@ -418,6 +476,24 @@ export function rememberSkipTheLinePasses(input: {
     count: input.count,
     loadedAt: input.loadedAt ?? Date.now(),
   });
+}
+
+const membershipChangeListeners = new Set<() => void>();
+
+/**
+ * Checkout confirmed a membership change from the server. Drops cached
+ * membership reads so mounted screens re-read the authoritative state.
+ */
+export function notifyDashboardMembershipChanged(): void {
+  clearDashboardMembershipCache();
+  for (const listener of [...membershipChangeListeners]) listener();
+}
+
+export function subscribeDashboardMembershipChanged(listener: () => void): () => void {
+  membershipChangeListeners.add(listener);
+  return () => {
+    membershipChangeListeners.delete(listener);
+  };
 }
 
 const skipBalanceListeners = new Set<() => void>();

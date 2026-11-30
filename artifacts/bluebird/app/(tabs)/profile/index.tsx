@@ -24,6 +24,12 @@ import { createMainBluebirdApiIntegration } from '@/lib/mainBluebirdApi';
 import { getMainBluebirdApiConfigurationOrNull } from '@/lib/mainBluebirdApiConfig';
 import { getClerkBluebirdProfileEffectDependencies, isClerkBluebirdProfileResultCurrent } from '@/lib/clerkBluebirdProfile';
 import { loadClerkPersonalInfo } from '@/lib/clerkPersonalInfo';
+import {
+  getClerkProfileRevision,
+  publishClerkProfileIfCurrent,
+  readClerkProfile,
+  useClerkProfile,
+} from '@/lib/clerkProfileCache';
 import { ProfilePhoneSyncError, type ProductionUserProfile } from '@/lib/productionAuthApi';
 import { getFullAppDemoProfile } from '@/lib/fullAppDemo';
 import { presentClerkMembershipDesign } from '@/lib/clerkMembershipDesign';
@@ -105,6 +111,7 @@ export default function ProfileScreen() {
   const { user, signOut, authMode, clerkMemberResolution, demoMode } = useAuth();
   const { preference } = useTheme();
   const clerkSession = useClerkAuthSnapshot();
+  const sharedProfile = useClerkProfile(clerkSession?.userId ?? null);
   const mainApiConfiguration = getMainBluebirdApiConfigurationOrNull();
   const localDemoFlow = demoMode || isLocalFlightReadMode();
   const memberQueryEnabled = !demoMode && isLegacyMemberQueryEnabled({
@@ -191,6 +198,7 @@ export default function ProfileScreen() {
       !clerkSession.userId
     ) return;
     const requestedClerkUserId = clerkSession.userId;
+    const revisionAtStart = getClerkProfileRevision();
     const cached = cachedClerkProfile.current;
     setProfileLoadState(cached?.clerkUserId === requestedClerkUserId
       ? { kind: 'refreshing', ...cached }
@@ -206,14 +214,22 @@ export default function ProfileScreen() {
         setProfileLoadState({ kind: 'not_authenticated' });
         return;
       }
+      const confirmed = publishClerkProfileIfCurrent(
+        requestedClerkUserId,
+        result.profile,
+        revisionAtStart,
+      )
+        ? result.profile
+        : readClerkProfile(requestedClerkUserId);
+      if (!confirmed) return;
       setProfileLoadState({
         kind: 'loaded',
         clerkUserId: requestedClerkUserId,
-        profile: result.profile,
+        profile: confirmed,
       });
       cachedClerkProfile.current = {
         clerkUserId: requestedClerkUserId,
-        profile: result.profile,
+        profile: confirmed,
       };
     } catch (error) {
       if (signal.aborted || currentClerkIdentity.current !== requestedClerkUserId) return;
@@ -290,9 +306,10 @@ export default function ProfileScreen() {
         />
       );
     }
-    const profile = visibleProfileState.kind === 'loaded' || visibleProfileState.kind === 'refreshing'
+    const loadedProfile = visibleProfileState.kind === 'loaded' || visibleProfileState.kind === 'refreshing'
       ? visibleProfileState.profile
       : visibleProfileState.kind === 'error' ? visibleProfileState.staleProfile ?? null : null;
+    const profile = sharedProfile ?? loadedProfile;
     const firstName = profile?.firstName?.trim() || null;
     const lastName = profile?.lastName?.trim() || null;
     const email = profile?.email?.trim() || null;

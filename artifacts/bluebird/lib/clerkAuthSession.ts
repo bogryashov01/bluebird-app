@@ -208,6 +208,15 @@ export function shouldRedirectClerkRoute(
   // The plan catalog is a public, read-only surface. Purchase and membership
   // actions remain unavailable until their own API contract is supported.
   if (group === 'membership' && route === 'plans') return false;
+  // Checkout reviews the catalog and a server price quote. Opening it does
+  // not submit payment or activate a membership.
+  if (registeredHomeReady && group === 'membership' && route === 'checkout' && segments.length === 2) {
+    return false;
+  }
+  // Browser checkout return link. The screen only forwards to checkout once
+  // member resolution finishes, so a cold-start return keeps its attempt hint.
+  // It reads no account data and does not activate a membership.
+  if (group === 'mobile-checkout' && route === 'return' && segments.length === 2) return false;
   return true;
 }
 

@@ -13,7 +13,8 @@
       "buildNumber": "1",
       "supportsTablet": false,
       "associatedDomains": [
-        "applinks:bluebird.co"
+        "applinks:bluebird.co",
+        "applinks:bluebirdjets.com"
       ],
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false

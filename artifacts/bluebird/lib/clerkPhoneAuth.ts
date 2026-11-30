@@ -5,6 +5,7 @@ export type ClerkPhoneAuthFailureStage =
   | 'code-preparation'
   | 'response'
   | 'verification'
+  | 'password'
   | 'session-activation'
   | 'resend'
   | 'navigation';
@@ -37,7 +38,7 @@ export interface ClerkPhoneAuthDiagnostics {
   log: (event: ClerkPhoneAuthDiagnostic) => void;
 }
 
-export type ClerkAuthBusyAction = 'request' | 'verify' | 'resend';
+export type ClerkAuthBusyAction = 'request' | 'verify' | 'password' | 'resend';
 
 export function createClerkAuthActionGuard(onBusyChange: (action: ClerkAuthBusyAction | null) => void) {
   let pending = false;
@@ -312,6 +313,142 @@ function getFailureStage(
   fallback: ClerkPhoneAuthFailureStage,
 ): ClerkPhoneAuthFailureStage {
   return error instanceof ClerkPhoneAuthStageError ? error.stage : fallback;
+}
+
+/**
+ * The dedicated App Review phone number, when configured for this build.
+ * Empty or invalid values disable the password path. The password itself is
+ * never configured here.
+ */
+export function configuredAppReviewPhoneNumber(): string | null {
+  const configured = process.env.EXPO_PUBLIC_APP_REVIEW_PHONE_NUMBER;
+  if (typeof configured !== 'string' || configured.trim() === '') return null;
+  return normalizeClerkPhoneNumber(configured);
+}
+
+/** True only when both numbers normalize to the same E.164 value. */
+export function isAppReviewSignInPhone(input: string): boolean {
+  const configured = configuredAppReviewPhoneNumber();
+  const entered = normalizeClerkPhoneNumber(input);
+  return configured !== null && entered !== null && configured === entered;
+}
+
+export interface AppReviewPasswordSignInResource {
+  create: (params: {
+    strategy: 'password';
+    identifier: string;
+    password: string;
+  }) => Promise<{ status: string | null; createdSessionId: string | null }>;
+}
+
+const INCOMPLETE_PASSWORD_STATUSES = new Set([
+  'needs_client_trust',
+  'needs_second_factor',
+  'needs_new_password',
+  'needs_first_factor',
+  'needs_identifier',
+  'needs_protect_check',
+]);
+
+/**
+ * Clerk has no per-user Device Trust or MFA exemption. An incomplete password
+ * sign-in stays signed out. This path does not prepare a second factor, because
+ * that would send an SMS or email code.
+ */
+export async function signInWithAppReviewPassword(
+  phoneInput: string,
+  passwordInput: string,
+  signIn: AppReviewPasswordSignInResource,
+  setActive: (sessionId: string) => Promise<void>,
+): Promise<ClerkPhoneAuthResult> {
+  const phoneNumber = normalizeClerkPhoneNumber(phoneInput);
+  if (!phoneNumber || !isAppReviewSignInPhone(phoneNumber)) {
+    return {
+      ok: false,
+      stage: 'input',
+      message: 'Enter the phone number for this account.',
+    };
+  }
+  const password = passwordInput;
+  if (password.trim() === '') {
+    return {
+      ok: false,
+      stage: 'password',
+      message: 'Enter the account password.',
+    };
+  }
+
+  let attempt: { status: string | null; createdSessionId: string | null };
+  try {
+    attempt = await signIn.create({
+      strategy: 'password',
+      identifier: phoneNumber,
+      password,
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      stage: 'password',
+      message: getAppReviewPasswordErrorMessage(error),
+    };
+  }
+
+  if (attempt.status !== 'complete' || !attempt.createdSessionId) {
+    return {
+      ok: false,
+      stage: 'password',
+      message: incompletePasswordSignInMessage(attempt.status),
+    };
+  }
+
+  try {
+    await setActive(attempt.createdSessionId);
+  } catch {
+    return {
+      ok: false,
+      stage: 'session-activation',
+      message: 'The password was accepted, but we couldn’t finish signing you in. Try again.',
+    };
+  }
+  return { ok: true };
+}
+
+function incompletePasswordSignInMessage(status: string | null): string {
+  if (status === 'needs_client_trust') {
+    return 'Clerk needs to verify this device before the password sign-in can finish. You’re still signed out. This app does not skip that check.';
+  }
+  if (status === 'needs_second_factor') {
+    return 'This account needs another verification step. You’re still signed out.';
+  }
+  if (status && INCOMPLETE_PASSWORD_STATUSES.has(status)) {
+    return 'Sign-in needs another step that isn’t available here. You’re still signed out.';
+  }
+  return 'Sign-in couldn’t be completed. You’re still signed out.';
+}
+
+function getAppReviewPasswordErrorMessage(error: unknown): string {
+  const code = getClerkErrorCode(error);
+  if (code === 'form_password_incorrect' || code === 'form_password_pwned' || code === 'form_password_validation_failed') {
+    return 'That password is incorrect. You’re still signed out.';
+  }
+  if (code === 'form_identifier_not_found') {
+    return 'No Bluebird account was found for that number. You’re still signed out.';
+  }
+  if (code === 'strategy_not_enabled' || code === 'form_password_not_set') {
+    return 'Password sign-in isn’t available for this account. You’re still signed out.';
+  }
+  if (
+    code === 'too_many_requests' ||
+    code === 'too_many_attempts' ||
+    code === 'rate_limit_exceeded' ||
+    (typeof error === 'object' && error !== null && 'status' in error && error.status === 429)
+  ) {
+    return 'Too many sign-in attempts. Wait a few minutes and try again. You’re still signed out.';
+  }
+  if (isClerkNetworkFailure(error)) {
+    return 'We couldn’t reach Bluebird. Check your connection and try again. You’re still signed out.';
+  }
+  return 'Sign-in couldn’t be completed. You’re still signed out.';
 }
 
 export function normalizeClerkPhoneNumber(input: string): string | null {

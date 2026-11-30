@@ -182,6 +182,10 @@ export interface MembershipDashboard {
   statusLine: string | null;
   paymentLine: string | null;
   periodLine: string | null;
+  /** Renewal state from GET /api/membership; null when it is not reported. */
+  renewalLine: string | null;
+  /** True only when the server marks the scheduled Plus renewal cancelable. */
+  canCancelScheduledRenewal: boolean;
   annualUsage: null;
 }
 
@@ -207,6 +211,18 @@ export interface MembershipDashboardMembership {
   status: 'active' | 'canceled' | 'expired' | 'pending_payment' | null;
   paymentStatus: 'none' | 'pending' | 'succeeded' | 'failed' | null;
   currentPeriodEnd: string | null;
+  /** Optional so older fixtures and cached snapshots stay valid. */
+  cancelAtPeriodEnd?: boolean | null;
+  /** Task #1901. null or absent: not reported by the deployed backend. */
+  epdSubscriptionActive?: boolean | null;
+  /** Task #1901. undefined: not reported. null: no scheduled Plus renewal. */
+  scheduledRenewalIntent?: {
+    tier: 'plus';
+    at: string;
+    status: 'scheduled' | 'processing' | 'pending' | 'failed' | 'manual_review';
+    cancelable: boolean;
+    family: boolean;
+  } | null;
   /** Remaining Skip the Line Passes from GET /api/me/profile. */
   skipTheLinePasses: number | null;
   /** Remaining International Passes from GET /api/me/profile. */
@@ -251,6 +267,8 @@ export function presentMembershipDashboard(input: {
       statusLine: null,
       paymentLine: null,
       periodLine: null,
+      renewalLine: null,
+      canCancelScheduledRenewal: false,
       annualUsage: null,
     };
   }
@@ -280,12 +298,16 @@ export function presentMembershipDashboard(input: {
       statusLine: null,
       paymentLine: null,
       periodLine: null,
+      renewalLine: null,
+      canCancelScheduledRenewal: false,
       annualUsage: null,
     };
   }
   const stateNote = membershipStateNote(membership);
   const tierBadge = snapshotTierLabel ??
-    (membership?.isMember === false
+    (membership?.status === 'pending_payment'
+      ? stateNote.badge
+      : membership?.isMember === false
       ? 'Not a member yet'
       : accountTier === 'Not a member'
         ? 'Not a member'
@@ -298,12 +320,18 @@ export function presentMembershipDashboard(input: {
       referralBalanceCents: resolveBalanceRead(input.referralBalanceRead, input.referralBalanceCents),
     }),
     upgrade: confirmedTier === 'base' ? baseUpgradeOffer() : null,
-    statusNote: snapshotTierLabel || membership?.isMember === false || accountTier === 'Not a member'
-      ? null
-      : stateNote.note,
+    statusNote: membership?.status === 'pending_payment'
+      ? stateNote.note
+      : snapshotTierLabel || membership?.isMember === false || accountTier === 'Not a member'
+        ? null
+        : stateNote.note,
     statusLine: snapshotTierLabel ? 'Active Membership' : null,
     paymentLine: snapshotTierLabel ? paymentStatusLine(membership) : null,
     periodLine: snapshotTierLabel ? currentPeriodLine(membership) : null,
+    renewalLine: snapshotTierLabel ? membershipRenewalLine(membership) : null,
+    canCancelScheduledRenewal: snapshotTierLabel !== null &&
+      membership?.scheduledRenewalIntent?.status === 'scheduled' &&
+      membership.scheduledRenewalIntent.cancelable === true,
     annualUsage: null,
   };
 }
@@ -329,6 +357,52 @@ function currentPeriodLine(
   membership: MembershipDashboardMembership | null,
 ): string | null {
   const end = formatPeriodEnd(membership?.currentPeriodEnd);
+  return end ? `Current period ends ${end}` : null;
+}
+
+/**
+ * Renewal state for an active membership. A scheduled Plus renewal intent is
+ * not an active recurring EPD subscription and is never described as one.
+ * Fields missing from an older backend fall back to the period end only.
+ */
+export function membershipRenewalLine(
+  membership: MembershipDashboardMembership | null,
+): string | null {
+  if (!membership) return null;
+  const end = formatPeriodEnd(membership.currentPeriodEnd);
+  if (membership.status === 'pending_payment' || membership.paymentStatus === 'pending') {
+    return 'A payment is still pending confirmation.';
+  }
+  const intent = membership.scheduledRenewalIntent;
+  if (intent) {
+    const at = formatPeriodEnd(intent.at) ?? end;
+    const plan = intent.family ? 'Plus Family' : 'Plus';
+    const when = at ? ` on ${at}` : '';
+    switch (intent.status) {
+      case 'scheduled':
+        return `${plan} renewal scheduled${when}. Bluebird charges for the new term then.`;
+      case 'processing':
+      case 'pending':
+        return `${plan} renewal payment${when} is being processed.`;
+      case 'failed':
+        return `${plan} renewal payment${when} didn’t go through. Contact Bluebird about your renewal.`;
+      case 'manual_review':
+        return `${plan} renewal${when} is being reviewed by Bluebird.`;
+    }
+  }
+  if (membership.cancelAtPeriodEnd === true) {
+    return end ? `Membership ends on ${end} and won’t renew.` : 'Membership won’t renew.';
+  }
+  if (membership.epdSubscriptionActive === true && membership.cancelAtPeriodEnd === false) {
+    return end ? `Renews automatically on ${end}.` : 'Renews automatically.';
+  }
+  if (
+    membership.epdSubscriptionActive === false &&
+    membership.scheduledRenewalIntent === null &&
+    membership.cancelAtPeriodEnd === false
+  ) {
+    return end ? `Doesn’t renew automatically. Current term ends ${end}.` : 'Doesn’t renew automatically.';
+  }
   return end ? `Current period ends ${end}` : null;
 }
 
@@ -365,10 +439,16 @@ function membershipStateNote(
       note: 'Membership status is not confirmed, so a tier is not shown.',
     };
   }
+  if (membership.status === 'pending_payment') {
+    return {
+      badge: 'Payment pending',
+      note: 'Payment is still pending. A membership badge is not shown.',
+    };
+  }
   if (!membership.isMember) {
     return { badge: 'Not a member yet', note: null };
   }
-  if (membership.status === 'pending_payment' || membership.paymentStatus === 'pending') {
+  if (membership.paymentStatus === 'pending') {
     return {
       badge: 'Payment pending',
       note: 'Payment is still pending. A membership badge is not shown.',

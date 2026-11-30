@@ -21,6 +21,13 @@ import {
   getChangedClerkPersonalInfoFields,
   getClerkPersonalInfoValues,
   loadClerkPersonalInfo,
+  ClerkPersonalInfoRefreshError,
+  clearClerkProfileCache,
+  getClerkProfileRevision,
+  publishClerkProfile,
+  publishClerkProfileIfCurrent,
+  readClerkProfile,
+  saveClerkPersonalInfo,
   updateClerkPersonalInfoExplicitly,
 } from "../scripts/.clerk-personal-info.test.mjs";
 import {
@@ -344,6 +351,95 @@ test("Personal Information rejects invalid edits and only accepts an authenticat
     updateProfile: async () => currentUser({ isAuthenticated: true }),
   }, request);
   assert.equal(accepted.isAuthenticated, true);
+});
+
+test("a confirmed personal-information profile replaces the shared profile without a stale read winning", () => {
+  clearClerkProfileCache();
+  const started = getClerkProfileRevision();
+  const original = { ...completePersonalInfoProfile, firstName: "Avery" };
+  const saved = { ...completePersonalInfoProfile, firstName: "Updated" };
+  assert.equal(publishClerkProfileIfCurrent("clerk-user-a", original, started), true);
+  assert.equal(readClerkProfile("clerk-user-a").firstName, "Avery");
+  assert.equal(readClerkProfile("clerk-user-b"), null);
+
+  publishClerkProfile("clerk-user-a", saved);
+  assert.equal(publishClerkProfileIfCurrent("clerk-user-a", original, started), false);
+  assert.equal(readClerkProfile("clerk-user-a").firstName, "Updated");
+
+  clearClerkProfileCache();
+  assert.equal(readClerkProfile("clerk-user-a"), null);
+  assert.equal(publishClerkProfileIfCurrent("clerk-user-a", original, started), false);
+});
+
+test("Personal Information confirms a profile-shaped HTTP 200 and separates a failed refresh", async () => {
+  const baseline = getClerkPersonalInfoValues(completePersonalInfoProfile);
+  const request = buildClerkPersonalInfoUpdateRequest(
+    completePersonalInfoProfile,
+    { ...baseline, lastName: "Updated" },
+    baseline,
+  );
+  const savedProfile = { ...completePersonalInfoProfile, lastName: "Updated" };
+  let reads = 0;
+  const saved = await saveClerkPersonalInfo({
+    updateProfile: async () => savedProfile,
+    getProfile: async () => {
+      reads += 1;
+      return savedProfile;
+    },
+  }, request);
+  assert.equal(saved.lastName, "Updated");
+  assert.equal(reads, 1);
+
+  let status = null;
+  const confirmedAfterSchemaError = await saveClerkPersonalInfo({
+    updateProfile: async (_data, options) => {
+      options?.onResponseStatus?.(200);
+      status = 200;
+      throw Object.assign(new Error("schema"), { code: "invalid_schema" });
+    },
+    getProfile: async () => savedProfile,
+  }, request);
+  assert.equal(status, 200);
+  assert.equal(confirmedAfterSchemaError.lastName, "Updated");
+
+  let refreshReads = 0;
+  await assert.rejects(
+    () => saveClerkPersonalInfo({
+      updateProfile: async () => ({ isAuthenticated: true, isProfileComplete: true }),
+      getProfile: async () => {
+        refreshReads += 1;
+        return completePersonalInfoProfile;
+      },
+    }, request),
+    /did not confirm/i,
+  );
+  assert.equal(refreshReads, 1);
+
+  await assert.rejects(
+    () => saveClerkPersonalInfo({
+      updateProfile: async (_data, options) => {
+        options?.onResponseStatus?.(400);
+        throw Object.assign(new Error("rejected"), { code: "http", status: 400 });
+      },
+      getProfile: async () => {
+        throw new Error("profile read must not run after a rejected write");
+      },
+    }, request),
+    /rejected/,
+  );
+
+  await assert.rejects(
+    () => saveClerkPersonalInfo({
+      updateProfile: async (_data, options) => {
+        options?.onResponseStatus?.(200);
+        return savedProfile;
+      },
+      getProfile: async () => {
+        throw Object.assign(new Error("offline"), { code: "network" });
+      },
+    }, request),
+    ClerkPersonalInfoRefreshError,
+  );
 });
 
 test("an API-authenticated nonmember can load their incomplete profile without member or write calls", async () => {

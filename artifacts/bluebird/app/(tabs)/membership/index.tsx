@@ -1,7 +1,7 @@
 import React from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, Platform,
+  ActivityIndicator, Platform, Alert,
 } from 'react-native';
 import { router } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -29,6 +29,7 @@ import {
 import { isLocalFlightReadMode } from '@/lib/productionFlights';
 import { ProductionAuthenticatedUnavailableNotice } from '@/components/ProductionAuthenticatedUnavailableNotice';
 import { useClerkAuthSnapshot } from '@/lib/dormantClerkIntegration';
+import { useClerkProfile } from '@/lib/clerkProfileCache';
 import { getMainBluebirdApiConfigurationOrNull } from '@/lib/mainBluebirdApiConfig';
 import {
   getClerkBluebirdProfileEffectDependencies,
@@ -37,8 +38,10 @@ import {
 import { getClerkNotificationPreferencesQueryKey } from '@/lib/clerkNotificationPreferences';
 import { getFullAppDemoMemberOverview } from '@/lib/fullAppDemo';
 import { membershipDashboardPhase, presentMemberBenefits, presentMembershipDashboard, type MembershipBalanceRead } from '@/lib/clerkMembershipDesign';
+import { membershipCheckoutEntry } from '@/lib/membershipCheckout';
 import { isMemberConnectionsIntegrationEnabled } from '@/lib/memberConnections';
 import {
+  cancelDashboardPlusRenewalIntent,
   clearDashboardMembershipCache,
   loadDashboardProductionMembership,
   loadDashboardUpgradeCreditBalances,
@@ -53,6 +56,7 @@ import {
   rememberInternationalPasses,
   rememberSkipTheLinePasses,
   retainDashboardMembershipForAccount,
+  subscribeDashboardMembershipChanged,
   subscribeSkipTheLineBalanceRefresh,
   shouldDisplayDashboardMembership,
   type DashboardMembershipErrorCode,
@@ -108,6 +112,7 @@ export default function MembershipScreen() {
   const colors = useColors();
   const { user, authMode, demoMode, clerkMemberResolution } = useAuth();
   const clerkSession = useClerkAuthSnapshot();
+  const sharedProfile = useClerkProfile(clerkSession?.userId ?? null);
   const mainApiConfiguration = getMainBluebirdApiConfigurationOrNull();
   const localDemoFlow = demoMode || isLocalFlightReadMode();
   const memberQueryEnabled = !demoMode && isLegacyMemberQueryEnabled({
@@ -139,6 +144,11 @@ export default function MembershipScreen() {
   React.useEffect(() => subscribeSkipTheLineBalanceRefresh(() => {
     setPassBalanceRevision((revision) => revision + 1);
   }), []);
+  React.useEffect(() => subscribeDashboardMembershipChanged(() => {
+    setClerkMembershipAttempt((value) => value + 1);
+  }), []);
+  const [renewalCancelBusy, setRenewalCancelBusy] = React.useState(false);
+  const [renewalCancelError, setRenewalCancelError] = React.useState<string | null>(null);
   const cachedClerkMembership = React.useRef<{
     clerkUserId: string;
     membership: DashboardMembershipProjection;
@@ -147,6 +157,43 @@ export default function MembershipScreen() {
   currentClerkIdentity.current = clerkSession?.userId ?? null;
   const currentClerkSession = React.useRef(clerkSession);
   currentClerkSession.current = clerkSession;
+  const cancelScheduledPlusRenewal = React.useCallback(() => {
+    const requestedClerkUserId = clerkSession?.userId ?? null;
+    if (!mainApiConfiguration || !requestedClerkUserId || renewalCancelBusy) return;
+    Alert.alert(
+      'Cancel Plus renewal?',
+      'Your current membership stays active until the end of this term, then ends without renewing. A canceled renewal can’t be restored in the app.',
+      [
+        { text: 'Keep renewal', style: 'cancel' },
+        {
+          text: 'Cancel renewal',
+          style: 'destructive',
+          onPress: () => {
+            setRenewalCancelBusy(true);
+            setRenewalCancelError(null);
+            void cancelDashboardPlusRenewalIntent({
+              configuration: mainApiConfiguration,
+              getAccessToken: async () => {
+                const active = currentClerkSession.current;
+                if (
+                  !active ||
+                  active.isLoaded !== true ||
+                  active.isSignedIn !== true ||
+                  active.userId !== requestedClerkUserId
+                ) return null;
+                return active.getToken();
+              },
+            }).then((updated) => {
+              if (currentClerkIdentity.current !== requestedClerkUserId) return;
+              if (!updated) {
+                setRenewalCancelError('Bluebird couldn’t cancel the renewal right now. Membership details were refreshed.');
+              }
+            }).finally(() => setRenewalCancelBusy(false));
+          },
+        },
+      ],
+    );
+  }, [clerkSession?.userId, mainApiConfiguration, renewalCancelBusy]);
   const membershipRequestDependencies = getClerkBluebirdProfileEffectDependencies({
     configuration: mainApiConfiguration,
     session: clerkSession,
@@ -441,8 +488,8 @@ export default function MembershipScreen() {
         : 'loading';
     const design = presentMembershipDashboard({
       signedIn,
-      verifiedFirstName: verifiedAccount?.firstName,
-      verifiedLastName: verifiedAccount?.lastName,
+      verifiedFirstName: sharedProfile?.firstName?.trim() || verifiedAccount?.firstName,
+      verifiedLastName: sharedProfile?.lastName?.trim() || verifiedAccount?.lastName,
       membership: confirmedMembership,
       account: completedAccount
         ? {
@@ -532,6 +579,10 @@ export default function MembershipScreen() {
       activeMember,
       connectionsEnabled: isMemberConnectionsIntegrationEnabled(),
       includedFeatureLabels,
+    });
+    const checkout = membershipCheckoutEntry({
+      membership: confirmedMembership,
+      availability: plansQuery.data?.availability ?? null,
     });
     const planName = currentPlan?.name ?? design.tierBadge;
     const statIcons = {
@@ -635,6 +686,32 @@ export default function MembershipScreen() {
             </View>
           ) : null}
 
+          {design.renewalLine ? (
+            <View style={[styles.clerkNoteCard, { backgroundColor: colors.surface }]} testID="clerk-membership-renewal">
+              <Text style={[styles.clerkNoteText, { color: colors.mutedForegroundLight }]}>
+                {design.renewalLine}
+              </Text>
+              {design.canCancelScheduledRenewal ? (
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  testID="clerk-membership-cancel-renewal"
+                  disabled={renewalCancelBusy}
+                  onPress={cancelScheduledPlusRenewal}
+                  style={[styles.plansLink, { alignSelf: 'flex-start', paddingTop: 8, opacity: renewalCancelBusy ? 0.5 : 1 }]}
+                >
+                  <Text style={[styles.plansLinkText, { color: colors.primary }]}>
+                    {renewalCancelBusy ? 'Canceling renewal…' : 'Cancel Plus renewal'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+              {renewalCancelError ? (
+                <Text style={[styles.clerkNoteText, { color: colors.destructive, marginTop: 6 }]} testID="clerk-membership-cancel-renewal-error">
+                  {renewalCancelError}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+
           <View style={styles.statGrid} testID="clerk-membership-stats">
             <View style={styles.statRow}>
               {design.metrics.map((metric) => (
@@ -671,6 +748,22 @@ export default function MembershipScreen() {
                 ))}
               </View>
             </View>
+          ) : null}
+
+          {checkout ? (
+            <TouchableOpacity
+              testID="membership-checkout-entry"
+              accessibilityRole="button"
+              accessibilityLabel={checkout.label}
+              activeOpacity={0.85}
+              onPress={() => router.push(`/membership/checkout?mode=${checkout.mode}` as any)}
+              style={[styles.referralCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+            >
+              <View style={styles.referralCopy}>
+                <Text style={[styles.referralTitle, { color: colors.textOnSurface }]}>{checkout.title}</Text>
+                <Text style={[styles.referralCta, { color: colors.primary }]}>{checkout.label}</Text>
+              </View>
+            </TouchableOpacity>
           ) : null}
 
           <TouchableOpacity

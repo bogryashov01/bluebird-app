@@ -33,14 +33,17 @@ import {
 } from '@/lib/clerkBluebirdProfile';
 import {
   buildClerkPersonalInfoUpdateRequest,
+  ClerkPersonalInfoRefreshError,
   getChangedClerkPersonalInfoFields,
   getClerkPersonalInfoValues,
   loadClerkPersonalInfo,
-  updateClerkPersonalInfoExplicitly,
+  projectSavedPersonalInfo,
+  saveClerkPersonalInfo,
   formatClerkDateOfBirth,
 } from '@/lib/clerkPersonalInfo';
 import type { ClerkPersonalInfoValues } from '@/lib/clerkPersonalInfo';
 import type { ProductionUserProfile } from '@/lib/productionAuthApi';
+import { publishClerkProfile } from '@/lib/clerkProfileCache';
 
 type ClerkPersonalInfoLoadState =
   | { kind: 'loading' }
@@ -231,6 +234,14 @@ function ClerkPersonalInfoScreen() {
               createApi={createApi}
               currentIdentity={currentIdentity}
               saveController={saveController}
+              onProfileSaved={(savedProfile) => {
+                cachedProfile.current = { clerkUserId: session.userId!, profile: savedProfile };
+                setLoadState({
+                  kind: 'loaded',
+                  clerkUserId: session.userId!,
+                  profile: savedProfile,
+                });
+              }}
             />
           </>
         )}
@@ -245,14 +256,17 @@ function ClerkPersonalInfoForm({
   createApi,
   currentIdentity,
   saveController,
+  onProfileSaved,
 }: {
   clerkUserId: string;
   profile: ProductionUserProfile;
   createApi: () => MainApiClient;
   currentIdentity: React.MutableRefObject<string | null>;
   saveController: React.MutableRefObject<AbortController | null>;
+  onProfileSaved: (profile: ProductionUserProfile) => void;
 }) {
   const colors = useColors();
+  const { clerkMemberResolution, confirmClerkProfileCompletion } = useAuth();
   const [values, setValues] = React.useState<ClerkPersonalInfoValues>(
     () => getClerkPersonalInfoValues(profile),
   );
@@ -261,6 +275,7 @@ function ClerkPersonalInfoForm({
   );
   const [saveError, setSaveError] = React.useState<string | null>(null);
   const [saveNotice, setSaveNotice] = React.useState<string | null>(null);
+  const [refreshNotice, setRefreshNotice] = React.useState<string | null>(null);
   const [isSaving, setIsSaving] = React.useState(false);
   const [dobFocused, setDobFocused] = React.useState(false);
   const [focusedField, setFocusedField] = React.useState<keyof ClerkPersonalInfoValues | null>(null);
@@ -289,6 +304,7 @@ function ClerkPersonalInfoForm({
     setValues((current) => ({ ...current, [field]: value }));
     setSaveError(null);
     setSaveNotice(null);
+    setRefreshNotice(null);
   };
 
   const saveChanges = async () => {
@@ -299,24 +315,50 @@ function ClerkPersonalInfoForm({
     setIsSaving(true);
     setSaveError(null);
     setSaveNotice(null);
+    setRefreshNotice(null);
     try {
-      await updateClerkPersonalInfoExplicitly(
+      const savedProfile = await saveClerkPersonalInfo(
         createApi().authenticated,
         requestData,
         { signal: controller.signal },
       );
       if (controller.signal.aborted || currentIdentity.current !== clerkUserId) return;
-      setBaseline(values);
+      publishClerkProfile(clerkUserId, savedProfile);
+      onProfileSaved(savedProfile);
+      publishSavedName(savedProfile);
+      setBaseline(getClerkPersonalInfoValues(savedProfile));
+      setValues(getClerkPersonalInfoValues(savedProfile));
       setSaveNotice('Your changes were saved.');
     } catch (error) {
-      if (!controller.signal.aborted && currentIdentity.current === clerkUserId) {
-        setSaveError(getClerkPersonalInfoErrorMessage(error));
+      if (controller.signal.aborted || currentIdentity.current !== clerkUserId) return;
+      if (error instanceof ClerkPersonalInfoRefreshError) {
+        const projected = projectSavedPersonalInfo(profile, requestData);
+        onProfileSaved(projected);
+        publishSavedName(projected);
+        setBaseline(values);
+        setRefreshNotice(error.message);
+        return;
       }
+      setSaveError(getClerkPersonalInfoErrorMessage(error));
     } finally {
       if (saveController.current === controller) saveController.current = null;
       savingRef.current = false;
       if (!controller.signal.aborted && currentIdentity.current === clerkUserId) setIsSaving(false);
     }
+  };
+
+  const publishSavedName = (savedProfile: ProductionUserProfile) => {
+    if (
+      clerkMemberResolution.status !== 'profile_complete' ||
+      clerkMemberResolution.clerkUserId !== clerkUserId ||
+      clerkMemberResolution.currentUser.isAuthenticated !== true ||
+      clerkMemberResolution.currentUser.isProfileComplete !== true
+    ) return;
+    confirmClerkProfileCompletion({
+      ...clerkMemberResolution.currentUser,
+      firstName: savedProfile.firstName,
+      lastName: savedProfile.lastName,
+    });
   };
 
   const fieldStyle = (field: keyof ClerkPersonalInfoValues) => [
@@ -486,6 +528,7 @@ function ClerkPersonalInfoForm({
 
       {saveError ? <Text style={[styles.errorText, { color: colors.destructive }]} testID="clerk-personal-info-save-error">{saveError}</Text> : null}
       {saveNotice ? <Text style={[styles.savedText, { color: colors.success }]} testID="clerk-personal-info-save-success">{saveNotice}</Text> : null}
+      {refreshNotice ? <Text style={[styles.helperText, { color: colors.textOnSurface }]} testID="clerk-personal-info-save-refresh">{refreshNotice}</Text> : null}
       {saveIssue && changedFields.length > 0 ? (
         <Text style={[styles.helperText, { color: colors.mutedForegroundLight }]} testID="clerk-personal-info-save-guidance">
           {saveIssue}
@@ -580,6 +623,9 @@ function getClerkPersonalInfoErrorMessage(error: unknown): string {
   }
   if (typed?.code === 'network' || typed?.code === 'timeout') {
     return 'Bluebird couldn’t be reached. Check your connection and try again.';
+  }
+  if (error instanceof Error && error.message === 'Bluebird did not confirm the profile update. Please try again.') {
+    return error.message;
   }
   return 'Bluebird couldn’t load or save your profile. Please try again.';
 }

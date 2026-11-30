@@ -26,7 +26,9 @@ import {
   beginClerkPhoneAuth,
   createClerkAuthActionGuard,
   createClerkPhoneAuthActions,
+  isAppReviewSignInPhone,
   resendClerkPhoneCode,
+  signInWithAppReviewPassword,
   verifyClerkPhoneCode,
   type ClerkPhoneAuthMode,
   type ClerkPhoneAuthFailureStage,
@@ -42,7 +44,7 @@ import {
   phonePlusPrefixForLegacyNormalize,
 } from '@/lib/phonePlusPrefix';
 
-type FormStep = 'phone' | 'code';
+type FormStep = 'phone' | 'code' | 'password';
 
 export function ClerkAuthPanel() {
   const {
@@ -100,9 +102,11 @@ function ClerkAuthForm({
   const signUpResource = useSignUp();
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [flowMode, setFlowMode] = useState<ClerkPhoneAuthMode>('sign-in');
   const [step, setStep] = useState<FormStep>('phone');
-  const [busyAction, setBusyAction] = useState<'request' | 'verify' | 'resend' | null>(null);
+  const [busyAction, setBusyAction] = useState<'request' | 'verify' | 'password' | 'resend' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [errorStage, setErrorStage] = useState<ClerkPhoneAuthFailureStage | null>(null);
   const requestCount = useRef(0);
@@ -154,8 +158,27 @@ function ClerkAuthForm({
     }
   }, [isLoaded, isSignedIn, providerMounted]);
 
+  const returnToPhone = () => {
+    setStep('phone');
+    setCode('');
+    setPassword('');
+    setPasswordVisible(false);
+    setFlowMode('sign-in');
+    setError(null);
+    setErrorStage(null);
+  };
+
   const handleRequestCode = async () => {
     if (!actions) return;
+    if (isAppReviewSignInPhone(phonePlusPrefixForLegacyNormalize(phone))) {
+      setError(null);
+      setErrorStage(null);
+      setPassword('');
+      setPasswordVisible(false);
+      setFlowMode('sign-in');
+      setStep('password');
+      return;
+    }
     const guarded = await actionGuard.current!.run('request', async () => {
       requestCount.current = 0;
       setError(null);
@@ -200,6 +223,36 @@ function ClerkAuthForm({
     });
   };
 
+  const handleReviewPassword = async () => {
+    if (!signInResource.signIn || !actions) return;
+    const guarded = await actionGuard.current!.run('password', async () => {
+      setError(null);
+      setErrorStage(null);
+      return signInWithAppReviewPassword(
+        phone,
+        password,
+        signInResource.signIn as unknown as Parameters<typeof signInWithAppReviewPassword>[2],
+        actions.setActive,
+      );
+    });
+    if (!guarded.accepted) return;
+    const result = guarded.value;
+    if (!result.ok) {
+      setError(result.message);
+      setErrorStage(result.stage);
+      return;
+    }
+    logClerkStartupDiagnostic({
+      event: 'sign_in_completed',
+      production: CLERK_AUTH_CONFIGURATION.environment === 'production',
+      providerMounted,
+    });
+    navigateToClerkSignedIn(providerMounted, () => {
+      setErrorStage('navigation');
+      setError('You’re signed in, but we couldn’t open your account. Try again.');
+    });
+  };
+
   const handleResendCode = async () => {
     if (!actions) return;
     const guarded = await actionGuard.current!.run('resend', async () => {
@@ -221,9 +274,18 @@ function ClerkAuthForm({
   const pending = busyAction !== null;
   const title = step === 'phone'
     ? 'Continue with your phone'
-    : flowMode === 'sign-in'
+    : step === 'password'
       ? 'Sign in to Bluebird'
-      : 'Verify your phone';
+      : flowMode === 'sign-in'
+        ? 'Sign in to Bluebird'
+        : 'Verify your phone';
+  const subtitle = step === 'phone'
+    ? 'We’ll look for your account first, then send a code to sign in or create an account.'
+    : step === 'password'
+      ? 'Enter the password for this account. Bluebird will not text a code.'
+      : flowMode === 'sign-in'
+        ? `Enter the code sent to ${phone}.`
+        : `This number isn’t linked to an account yet. Verify ${phone} to create one. Bluebird member access is confirmed separately after sign-in.`;
 
   return (
     <View
@@ -252,11 +314,7 @@ function ClerkAuthForm({
           <Text style={[styles.eyebrow, { color: colors.paleBlue }]}>BLUEBIRD ACCOUNT</Text>
           <Text style={[styles.title, { color: colors.textOnBrand }]}>{title}</Text>
           <Text style={[styles.subtitle, { color: colors.mutedOnBrand }]}>
-            {step === 'phone'
-              ? 'We’ll look for your account first, then send a code to sign in or create an account.'
-              : flowMode === 'sign-in'
-                ? `Enter the code sent to ${phone}.`
-                : `This number isn’t linked to an account yet. Verify ${phone} to create one. Bluebird member access is confirmed separately after sign-in.`}
+            {subtitle}
           </Text>
 
           {startupFailed ? (
@@ -324,6 +382,49 @@ function ClerkAuthForm({
                     Include your country code, such as +1 or +44. For US numbers, you can enter just the 10 digits.
                   </Text>
                 </View>
+              ) : step === 'password' ? (
+                <View style={styles.fieldGroup} testID="clerk-review-password-entry">
+                  <Text style={[styles.label, { color: colors.mutedOnBrand }]}>Password</Text>
+                  <View style={styles.passwordRow}>
+                    <ThemedTextInput
+                      accessibilityLabel="Password"
+                      autoCapitalize="none"
+                      autoComplete="current-password"
+                      autoCorrect={false}
+                      editable={authResourcesReady}
+                      onChangeText={(value) => {
+                        setPassword(value);
+                        setError(null);
+                      }}
+                      onSubmitEditing={authResourcesReady ? handleReviewPassword : undefined}
+                      placeholder="Enter password"
+                      placeholderTextColor={colors.mutedForeground}
+                      returnKeyType="go"
+                      secureTextEntry={!passwordVisible}
+                      style={[
+                        styles.input,
+                        styles.passwordInput,
+                        { backgroundColor: colors.input, borderColor: error ? colors.destructive : colors.border, color: colors.foreground },
+                      ]}
+                      textContentType="password"
+                      value={password}
+                      testID="clerk-password-input"
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={passwordVisible ? 'Hide password' : 'Show password'}
+                      onPress={() => setPasswordVisible((visible) => !visible)}
+                      style={styles.passwordVisibility}
+                      testID="clerk-password-visibility"
+                    >
+                      <Feather
+                        name={passwordVisible ? 'eye-off' : 'eye'}
+                        size={18}
+                        color={colors.mutedForeground}
+                      />
+                    </Pressable>
+                  </View>
+                </View>
               ) : (
                 <View style={styles.fieldGroup} testID="clerk-code-entry">
                   <Text style={[styles.label, { color: colors.mutedOnBrand }]}>SMS verification code</Text>
@@ -373,13 +474,13 @@ function ClerkAuthForm({
                 accessibilityRole="button"
                 accessibilityState={{ disabled: pending || !authResourcesReady, busy: pending }}
                 disabled={pending || !authResourcesReady}
-                onPress={step === 'phone' ? handleRequestCode : handleVerifyCode}
+                onPress={step === 'phone' ? handleRequestCode : step === 'password' ? handleReviewPassword : handleVerifyCode}
                 style={[
                   styles.primaryButton,
                   { backgroundColor: colors.primary },
                   (pending || !authResourcesReady) && styles.disabled,
                 ]}
-                testID={step === 'phone' ? 'clerk-request-code' : 'clerk-verify-code'}
+                testID={step === 'phone' ? 'clerk-request-code' : step === 'password' ? 'clerk-review-sign-in' : 'clerk-verify-code'}
               >
                 {pending ? (
                   <ActivityIndicator color={colors.primaryForeground} />
@@ -389,10 +490,26 @@ function ClerkAuthForm({
                       ? 'Preparing sign-in…'
                       : step === 'phone'
                         ? 'Send verification code'
-                        : 'Verify and continue'}
+                        : step === 'password'
+                          ? 'Sign in'
+                          : 'Verify and continue'}
                   </Text>
                 )}
               </Pressable>
+
+              {step === 'password' && (
+                <View style={styles.codeActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={pending || !authResourcesReady}
+                    onPress={returnToPhone}
+                    style={styles.secondaryAction}
+                    testID="clerk-review-edit-phone"
+                  >
+                    <Text style={[styles.linkText, { color: colors.paleBlue }]}>Edit phone number</Text>
+                  </Pressable>
+                </View>
+              )}
 
               {step === 'code' && (
                 <View style={styles.codeActions}>
@@ -412,13 +529,7 @@ function ClerkAuthForm({
                   <Pressable
                     accessibilityRole="button"
                     disabled={pending || !authResourcesReady}
-                    onPress={() => {
-                      setStep('phone');
-                      setCode('');
-                      setFlowMode('sign-in');
-                      setError(null);
-                      setErrorStage(null);
-                    }}
+                    onPress={returnToPhone}
                     style={styles.secondaryAction}
                     testID="clerk-edit-phone"
                   >
@@ -475,6 +586,16 @@ const styles = StyleSheet.create({
   label: { fontSize: 14, fontFamily: 'Inter_600SemiBold' },
   helperText: { fontSize: 13, fontFamily: 'Inter_400Regular', lineHeight: 19 },
   input: { minHeight: 52, borderWidth: 1, borderRadius: 14, paddingHorizontal: 16, fontSize: 16 },
+  passwordRow: { position: 'relative', justifyContent: 'center' },
+  passwordInput: { paddingRight: 52 },
+  passwordVisibility: {
+    position: 'absolute',
+    right: 8,
+    height: 44,
+    width: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   messageBox: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 8, marginBottom: 16 },
   messageTitle: { fontSize: 16, fontFamily: 'Inter_600SemiBold' },
   stateText: { fontSize: 14, fontFamily: 'Inter_400Regular', lineHeight: 21 },
@@ -498,6 +619,8 @@ function getErrorTitle(stage: ClerkPhoneAuthFailureStage | null): string {
       return 'Couldn’t continue verification';
     case 'verification':
       return 'Couldn’t verify the code';
+    case 'password':
+      return 'Couldn’t sign in';
     case 'session-activation':
       return 'Couldn’t finish signing in';
     case 'resend':

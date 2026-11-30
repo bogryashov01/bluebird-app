@@ -372,6 +372,14 @@ function RootLayoutNav() {
         options={{ headerShown: true, title: 'All Plans', ...headerOptions }}
       />
       <Stack.Screen
+        name="membership/checkout"
+        options={{ headerShown: true, title: 'Membership', ...headerOptions }}
+      />
+      <Stack.Screen
+        name="mobile-checkout/return"
+        options={{ headerShown: false }}
+      />
+      <Stack.Screen
         name="membership/manage"
         options={{ headerShown: true, title: 'Manage Plan', ...headerOptions }}
       />

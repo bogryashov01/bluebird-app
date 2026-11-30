@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import {
   beginClerkPhoneAuth,
   createClerkAuthActionGuard,
   createClerkPhoneAuthActions,
+  isAppReviewSignInPhone,
   normalizeClerkPhoneNumber,
   resendClerkPhoneCode,
+  signInWithAppReviewPassword,
   verifyClerkPhoneCode,
 } from "../scripts/.clerk-phone-auth.test.mjs";
 
@@ -725,4 +728,88 @@ test("delayed SMS delivery does not block Clerk-confirmed code entry or treat de
   assert.equal(smsArrived, true);
   assert.equal(rejected.nextStep, undefined);
   assert.equal(rejectedFixture.calls.some(([name]) => name === "attempt-sign-in-code"), false);
+});
+
+test("the dedicated review number uses a password and every other number stays on SMS", async () => {
+  const previous = process.env.EXPO_PUBLIC_APP_REVIEW_PHONE_NUMBER;
+  process.env.EXPO_PUBLIC_APP_REVIEW_PHONE_NUMBER = "+1 (555) 555-0100";
+  try {
+    assert.equal(isAppReviewSignInPhone("5555550100"), true);
+    assert.equal(isAppReviewSignInPhone("+15555550100"), true);
+    assert.equal(isAppReviewSignInPhone("+44 20 7946 0958"), false);
+    const regular = await beginClerkPhoneAuth("sign-in", "+15555550199", makeResources().actions);
+    assert.equal(regular.ok, true);
+    assert.equal(regular.nextStep, "code");
+    const registration = await beginClerkPhoneAuth("sign-up", "+15555550199", makeResources().actions);
+    assert.equal(registration.ok, true);
+    assert.equal(registration.nextStep, "code");
+  } finally {
+    if (previous === undefined) delete process.env.EXPO_PUBLIC_APP_REVIEW_PHONE_NUMBER;
+    else process.env.EXPO_PUBLIC_APP_REVIEW_PHONE_NUMBER = previous;
+  }
+  assert.equal(isAppReviewSignInPhone("+15555550100"), false);
+});
+
+test("review password sign-in activates only a completed Clerk session", async () => {
+  const previous = process.env.EXPO_PUBLIC_APP_REVIEW_PHONE_NUMBER;
+  process.env.EXPO_PUBLIC_APP_REVIEW_PHONE_NUMBER = "+15555550100";
+  const sessions = [];
+  const calls = [];
+  try {
+    const incorrect = await signInWithAppReviewPassword(
+      "+1 555 555 0100",
+      "wrong-password",
+      {
+        create: async (params) => {
+          calls.push(params.strategy);
+          assert.equal(params.identifier, "+15555550100");
+          assert.equal(typeof params.password, "string");
+          throw { errors: [{ code: "form_password_incorrect" }] };
+        },
+      },
+      async (sessionId) => { sessions.push(sessionId); },
+    );
+    assert.equal(incorrect.ok, false);
+    assert.equal(sessions.length, 0);
+    assert.match(incorrect.message, /still signed out/);
+    assert.equal(JSON.stringify(incorrect).includes("wrong-password"), false);
+
+    for (const status of ["needs_client_trust", "needs_second_factor", "needs_new_password"]) {
+      const incomplete = await signInWithAppReviewPassword(
+        "+15555550100",
+        "review-password",
+        { create: async () => ({ status, createdSessionId: "sess_should_not_activate" }) },
+        async (sessionId) => { sessions.push(sessionId); },
+      );
+      assert.equal(incomplete.ok, false);
+      assert.match(incomplete.message, /still signed out/);
+    }
+    assert.equal(sessions.length, 0);
+
+    const signedIn = await signInWithAppReviewPassword(
+      "+15555550100",
+      "review-password",
+      { create: async () => ({ status: "complete", createdSessionId: "sess_clerk" }) },
+      async (sessionId) => { sessions.push(sessionId); },
+    );
+    assert.equal(signedIn.ok, true);
+    assert.deepEqual(sessions, ["sess_clerk"]);
+    assert.equal(calls.includes("password"), true);
+  } finally {
+    if (previous === undefined) delete process.env.EXPO_PUBLIC_APP_REVIEW_PHONE_NUMBER;
+    else process.env.EXPO_PUBLIC_APP_REVIEW_PHONE_NUMBER = previous;
+  }
+
+  const panel = readFileSync(new URL("../components/ClerkAuthPanel.tsx", import.meta.url), "utf8");
+  const auth = readFileSync(new URL("../lib/clerkPhoneAuth.ts", import.meta.url), "utf8");
+  assert.match(panel, /isAppReviewSignInPhone\(/);
+  assert.match(panel, /signInWithAppReviewPassword\(/);
+  assert.match(auth, /strategy: 'password'/);
+  assert.match(panel, /testID="clerk-password-visibility"/);
+  assert.match(panel, /testID="clerk-review-edit-phone"/);
+  assert.match(panel, /colors\.foreground/);
+  assert.doesNotMatch(panel, /console\.(log|info|debug|warn)\([^)]*password/);
+  assert.doesNotMatch(auth, /console\.(log|info|debug|warn)\([^)]*password/);
+  assert.doesNotMatch(panel, /EXPO_PUBLIC_APP_REVIEW_PASSWORD|password:\s*['"]/);
+  assert.doesNotMatch(auth, /EXPO_PUBLIC_APP_REVIEW_PASSWORD|password:\s*['"]/);
 });

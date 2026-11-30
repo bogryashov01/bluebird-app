@@ -1,10 +1,12 @@
-import type {
-  ProductionCurrentUser,
-  ProductionMembership,
-  ProductionProfileDiagnosticSummary,
-  ProductionUserProfile,
-  ProductionRequestOptions,
-  UpdateProductionUserProfileRequest,
+import {
+  ProductionAuthSchemaError,
+  type ProductionCurrentUser,
+  type ProductionMembership,
+  type ProductionProfileDiagnosticSummary,
+  type ProductionProfileUpdateResult,
+  type ProductionUserProfile,
+  type ProductionRequestOptions,
+  type UpdateProductionUserProfileRequest,
 } from './productionAuthApi';
 import type { ClerkSessionSnapshot } from './clerkProductionTokenProvider';
 import type { MainBluebirdApiConfiguration } from './mainBluebirdApiConfig';
@@ -53,7 +55,7 @@ export interface ClerkBluebirdProfileApi {
   updateProfile: (
     data: UpdateProductionUserProfileRequest,
     options?: ProductionRequestOptions,
-  ) => Promise<ProductionCurrentUser>;
+  ) => Promise<ProductionProfileUpdateResult>;
 }
 
 export type ClerkRegistrationProfileDiagnostic =
@@ -260,10 +262,18 @@ export async function updateClerkBluebirdProfileExplicitly(
   if (!canEditClerkBluebirdProfile(result)) {
     throw new Error('The API has not verified that this profile can be edited.');
   }
-  return api.updateProfile(data, {
+  const saved = await api.updateProfile(data, {
     ...(signal ? { signal } : {}),
     ...(onResponseStatus ? { onResponseStatus } : {}),
   });
+  if (
+    'isAuthenticated' in saved &&
+    typeof saved.isAuthenticated === 'boolean' &&
+    'isProfileComplete' in saved
+  ) {
+    return saved;
+  }
+  throw new ProductionAuthSchemaError('currentUser');
 }
 
 export interface ClerkRegistrationSaveDiagnostic {

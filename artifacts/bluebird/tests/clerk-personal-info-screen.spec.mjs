@@ -51,6 +51,16 @@ test.beforeAll(async () => {
     "@/context/AuthContext": `
       export const useAuth = () => ({
         user: null, updateUser: () => {}, authMode: 'clerk',
+        clerkMemberResolution: {
+          status: 'profile_complete',
+          clerkUserId: 'clerk-member-a',
+          currentUser: {
+            isAuthenticated: true, isAdmin: false, isConcierge: false, isMember: true,
+            memberTier: 'base', isProfileComplete: true, needsPlanDecision: false,
+            needsSignupPhone: false, firstName: 'Avery', lastName: 'Passenger',
+          },
+        },
+        confirmClerkProfileCompletion: () => true,
       });
     `,
     "@/hooks/useColors": `
@@ -84,15 +94,37 @@ test.beforeAll(async () => {
             getMe: async () => ({ isAuthenticated: true }),
             getProfile: async () => {
               window.profileReadCount += 1;
-              if (window.failReads) throw Object.assign(new Error('Private transport detail'), { code: 'network' });
+              if (window.failReads || window.failProfileRefresh) {
+                throw Object.assign(new Error('Private transport detail'), { code: 'network' });
+              }
               if (window.holdReads) return new Promise(resolve => {
                 window.releaseProfileRead = () => resolve(window.testProfile);
               });
               return window.testProfile;
             },
-            updateProfile: async data => {
+            updateProfile: async (data, options) => {
               window.lastProfileUpdate = data;
-              return { isAuthenticated: true };
+              window.profileWrites = (window.profileWrites ?? 0) + 1;
+              options?.onResponseStatus?.(window.profileWriteStatus ?? 200);
+              if (window.failProfileWrite) {
+                throw Object.assign(new Error('rejected'), { code: 'http', status: 400 });
+              }
+              const saved = {
+                ...window.testProfile,
+                firstName: data.firstName,
+                lastName: data.lastName,
+                dob: data.dob,
+                gender: data.gender,
+                homeAirportCode: data.homeAirportCode,
+                favoriteCityKeys: data.favoriteCityKeys,
+              };
+              window.testProfile = saved;
+              if (window.profileWriteBody === 'unparsed') {
+                throw Object.assign(new Error('schema'), { code: 'invalid_schema' });
+              }
+              return window.profileWriteBody === 'profile'
+                ? saved
+                : { isAuthenticated: true, isProfileComplete: true };
             },
           },
         };
@@ -216,6 +248,43 @@ test("saves only on request and preserves the date and unrelated settings", asyn
   expect(request.phoneE164).toBe("+14155550123");
   expect(request.phoneCountry).toBe("US");
   expect(request).not.toHaveProperty("phoneVerifiedAt");
+  await expect(page.getByTestId("clerk-personal-info-save-error")).toHaveCount(0);
+});
+
+test("a profile-shaped HTTP 200 is confirmed by the follow-up profile read", async ({ page }) => {
+  await page.evaluate(() => { window.profileWriteBody = "profile"; });
+  await page.getByTestId("clerk-personal-info-last-name").fill("Updated");
+  await page.getByTestId("clerk-personal-info-save").click();
+  await expect(page.getByTestId("clerk-personal-info-save-success")).toBeVisible();
+  await expect(page.getByTestId("clerk-personal-info-save-error")).toHaveCount(0);
+  await expect(page.getByTestId("clerk-personal-info-last-name")).toHaveValue("Updated");
+});
+
+test("an unparsed HTTP 200 is confirmed from the saved profile instead of shown as a save failure", async ({ page }) => {
+  await expect(page.getByTestId("clerk-personal-info-last-name")).toHaveValue("Passenger");
+  await page.evaluate(() => { window.profileWriteBody = "unparsed"; });
+  await page.getByTestId("clerk-personal-info-last-name").fill("Updated");
+  await page.getByTestId("clerk-personal-info-save").click();
+  await expect(page.getByTestId("clerk-personal-info-save-success")).toBeVisible();
+  await expect(page.getByText("couldn’t load or save your profile", { exact: false })).toHaveCount(0);
+});
+
+test("a rejected save stays a save failure and a failed refresh is reported separately", async ({ page }) => {
+  await page.evaluate(() => { window.failProfileWrite = true; window.profileWriteStatus = 400; });
+  await page.getByTestId("clerk-personal-info-first-name").fill("Avery Updated");
+  await page.getByTestId("clerk-personal-info-save").click();
+  await expect(page.getByTestId("clerk-personal-info-save-error")).toBeVisible();
+  await expect(page.getByTestId("clerk-personal-info-save-success")).toHaveCount(0);
+
+  await page.evaluate(() => {
+    window.failProfileWrite = false;
+    window.failProfileRefresh = true;
+    window.profileWriteStatus = 200;
+  });
+  await page.getByTestId("clerk-personal-info-first-name").fill("Avery Refreshed");
+  await page.getByTestId("clerk-personal-info-save").click();
+  await expect(page.getByTestId("clerk-personal-info-save-refresh")).toContainText("couldn’t refresh your profile");
+  await expect(page.getByTestId("clerk-personal-info-save-error")).toHaveCount(0);
 });
 
 test("loads with the Bluebird mark, retries clearly, and keeps back navigation", async ({ page }) => {

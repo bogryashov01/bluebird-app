@@ -6,6 +6,13 @@ import {
 } from './productionAuthApi';
 import type { ProductionRequestOptions } from './productionAuthApi';
 import type { ClerkBluebirdProfileApi } from './clerkBluebirdProfile';
+export {
+  clearClerkProfileCache,
+  getClerkProfileRevision,
+  publishClerkProfile,
+  publishClerkProfileIfCurrent,
+  readClerkProfile,
+} from './clerkProfileCache';
 
 export interface ClerkPersonalInfoValues {
   firstName: string;
@@ -154,11 +161,111 @@ export async function updateClerkPersonalInfoExplicitly(
   request: UpdateProductionUserProfileRequest,
   options?: ProductionRequestOptions,
 ): Promise<ProductionCurrentUser> {
-  const currentUser = await api.updateProfile(request, options);
-  if (currentUser.isAuthenticated !== true) {
+  const saved = await api.updateProfile(request, options);
+  if (!isAuthenticatedCurrentUser(saved)) {
     throw new Error('Bluebird did not confirm the profile update. Please try again.');
   }
-  return currentUser;
+  return saved;
+}
+
+export class ClerkPersonalInfoRefreshError extends Error {
+  readonly code = 'profile_refresh_failed';
+
+  constructor() {
+    super('Your changes were saved, but Bluebird couldn’t refresh your profile.');
+    this.name = 'ClerkPersonalInfoRefreshError';
+  }
+}
+
+/**
+ * PUT /api/me/profile can return the updated profile instead of CurrentUser.
+ * A 2xx response whose body does not match either contract is not itself a
+ * failed write. Success requires a follow-up profile read that contains the
+ * submitted personal details.
+ */
+export async function saveClerkPersonalInfo(
+  api: Pick<ClerkBluebirdProfileApi, 'updateProfile' | 'getProfile'>,
+  request: UpdateProductionUserProfileRequest,
+  options?: ProductionRequestOptions,
+): Promise<ProductionUserProfile> {
+  let writeStatus: number | null = null;
+  try {
+    await api.updateProfile(request, {
+      ...options,
+      onResponseStatus: (status) => {
+        writeStatus = status;
+        options?.onResponseStatus?.(status);
+      },
+    });
+  } catch (error) {
+    const code = typeof error === 'object' && error !== null && 'code' in error
+      ? error.code
+      : null;
+    const acceptedResponse = writeStatus !== null &&
+      writeStatus >= 200 &&
+      writeStatus < 300 &&
+      (code === 'invalid_schema' || code === 'invalid_json');
+    if (!acceptedResponse) throw error;
+  }
+
+  try {
+    const profile = await api.getProfile(options);
+    if (!confirmedPersonalInfoSave(profile, request)) {
+      throw new Error('Bluebird did not confirm the profile update. Please try again.');
+    }
+    return profile;
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Bluebird did not confirm the profile update. Please try again.') {
+      throw error;
+    }
+    throw new ClerkPersonalInfoRefreshError();
+  }
+}
+
+export function projectSavedPersonalInfo(
+  profile: ProductionUserProfile,
+  request: UpdateProductionUserProfileRequest,
+): ProductionUserProfile {
+  return {
+    ...profile,
+    firstName: request.firstName,
+    lastName: request.lastName,
+    dob: request.dob,
+    gender: request.gender,
+    homeAirportCode: request.homeAirportCode,
+    favoriteCityKeys: [...request.favoriteCityKeys],
+    ...(Object.prototype.hasOwnProperty.call(request, 'weightLbs')
+      ? { weightLbs: request.weightLbs ?? null }
+      : {}),
+  };
+}
+
+function isAuthenticatedCurrentUser(
+  value: ProductionCurrentUser | ProductionUserProfile,
+): value is ProductionCurrentUser {
+  return 'isAuthenticated' in value &&
+    value.isAuthenticated === true &&
+    'isProfileComplete' in value;
+}
+
+function confirmedPersonalInfoSave(
+  profile: ProductionUserProfile,
+  request: UpdateProductionUserProfileRequest,
+): boolean {
+  const sameKeys = (left: readonly string[], right: readonly string[]) => {
+    const sortedLeft = [...left].sort();
+    const sortedRight = [...right].sort();
+    return sortedLeft.length === sortedRight.length &&
+      sortedLeft.every((value, index) => value === sortedRight[index]);
+  };
+  return profile.firstName === request.firstName &&
+    profile.lastName === request.lastName &&
+    profile.dob === request.dob &&
+    profile.gender === request.gender &&
+    profile.homeAirportCode === request.homeAirportCode &&
+    sameKeys(profile.favoriteCityKeys, request.favoriteCityKeys) &&
+    (!Object.prototype.hasOwnProperty.call(request, 'weightLbs') ||
+      profile.weightLbs === (request.weightLbs ?? null));
 }
 
 function normalizedWeight(value: string): number | null | 'invalid' {

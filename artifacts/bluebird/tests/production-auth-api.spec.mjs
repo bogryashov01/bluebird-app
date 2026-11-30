@@ -910,6 +910,18 @@ test("profile GET remains strict while profile PUT parses CurrentUser without up
   assert.equal(capturedStatus, 200);
 
   capturedStatus = null;
+  const savedProfile = { ...profile, firstName: "Updated" };
+  const profilePut = makeClient(async (_url, init) => {
+    assert.equal(init.method, "PUT");
+    return jsonResponse(savedProfile, 200);
+  });
+  assert.equal((await profilePut.updateProfile(profileUpdate)).firstName, "Updated");
+  assert.equal(
+    (await profilePut.updateProfile(profileUpdate)).isAuthenticated,
+    undefined,
+  );
+
+  capturedStatus = null;
   const malformedPut = makeClient(async () => jsonResponse({
     ...currentUser,
     isAdmin: undefined,
@@ -1156,4 +1168,149 @@ test("token values are not exposed in errors, logs, or authenticated query keys"
   assert.notDeepEqual(first, second);
   assert.throws(() => productionAuthenticatedQueryKey("  ", "trips"), /member ID/i);
   assert.equal(JSON.stringify(first).includes(mockOnlyToken), false);
+});
+
+test("membership pricing quotes send only supplied fields and billing operations stay closed", async () => {
+  const requests = [];
+  const client = makeClient(async (url, init) => {
+    requests.push({ path: contractPath(url), method: init.method, body: init.body });
+    return jsonResponse({ totalCents: 125000, discountCents: 50000, currency: "USD", warnings: [] });
+  });
+  const preview = await client.previewMembershipPricing({
+    tier: "plus",
+    inviteCode: " bb-friend2 ",
+    couponCode: "SAVE10",
+    family: true,
+  });
+  assert.equal(preview.totalCents, 125000);
+  assert.deepEqual(JSON.parse(requests[0].body), {
+    tier: "plus",
+    inviteCode: "BB-FRIEND2",
+    couponCode: "SAVE10",
+    family: true,
+  });
+  await client.previewMembershipUpgrade();
+  assert.equal(requests[1].path, "/membership/upgrade-preview");
+  assert.equal(requests[1].method, "POST");
+  assert.deepEqual(JSON.parse(requests[1].body), {});
+  const beforeBilling = requests.length;
+  await assert.rejects(() => client.activateMembership({}), (error) => error.name === "MembershipBillingUnavailableError");
+  await assert.rejects(() => client.createMembershipActivationAttempt(), (error) => error.name === "MembershipBillingUnavailableError");
+  await assert.rejects(() => client.replaceMembershipPaymentMethod({ billing: {} }), (error) => error.name === "MembershipBillingUnavailableError");
+  await assert.rejects(() => client.cancelMembership(), (error) => error.name === "MembershipBillingUnavailableError");
+  await assert.rejects(() => client.resumeMembership(), (error) => error.name === "MembershipBillingUnavailableError");
+  assert.equal(requests.length, beforeBilling);
+});
+
+test("mobile checkout handoff posts previewed amounts only when the gate is enabled", async () => {
+  const disabled = {
+    provider: "epd",
+    collectJsUrl: "https://secure.easypaydirectgateway.com/token/Collect.js",
+    tokenizationKey: "public-tokenization-key",
+    mobileCheckout: { enabled: false, code: "epd_pricing_unverified" },
+  };
+  const enabled = {
+    ...disabled,
+    mobileCheckout: { enabled: true, code: null },
+  };
+  const requests = [];
+  const client = makeClient(async (url, init) => {
+    requests.push({ path: contractPath(url), method: init.method, body: init.body });
+    if (String(url).includes("/membership/activation-attempt/")) {
+      return jsonResponse({
+        attemptId: "123e4567-e89b-42d3-a456-426614174000",
+        status: "awaiting_payment",
+      });
+    }
+    return jsonResponse({
+      handoffUrl: "https://bluebirdjets.com/mobile-checkout/pay#fragment-secret",
+      activationAttemptId: "123E4567-E89B-42D3-A456-426614174000",
+      expiresAt: "2030-01-01T00:00:00.000Z",
+    });
+  });
+
+  await assert.rejects(
+    () => client.createMembershipMobileCheckoutHandoff({
+      tier: "base",
+      previewedFinalAmountCents: 399500,
+      tosAcceptance: { accepted: true, version: "2026.03" },
+    }, disabled),
+    (error) => error.name === "MembershipMobileHandoffUnavailableError",
+  );
+  assert.equal(requests.length, 0);
+
+  const handoff = await client.createMembershipMobileCheckoutHandoff({
+    tier: "plus",
+    inviteCode: " bb-friend2 ",
+    couponCode: "SAVE10",
+    family: true,
+    autoRenew: true,
+    previewedFinalAmountCents: 250000,
+    previewedDiscountPercent: 15,
+    tosAcceptance: { accepted: true, version: "2026.03" },
+  }, enabled);
+  assert.equal(handoff.activationAttemptId, "123e4567-e89b-42d3-a456-426614174000");
+  assert.equal(handoff.handoffUrl, "https://bluebirdjets.com/mobile-checkout/pay#fragment-secret");
+  assert.equal(requests[0].path, "/membership/mobile-checkout/handoff");
+  assert.equal(requests[0].method, "POST");
+  assert.deepEqual(JSON.parse(requests[0].body), {
+    tier: "plus",
+    inviteCode: "BB-FRIEND2",
+    couponCode: "SAVE10",
+    family: true,
+    autoRenew: true,
+    previewedFinalAmountCents: 250000,
+    previewedDiscountPercent: 15,
+    tosAcceptance: { accepted: true, version: "2026.03" },
+  });
+  assert.equal(JSON.stringify(requests[0].body).includes("fragment-secret"), false);
+
+  const attempt = await client.getMembershipActivationAttempt("123E4567-E89B-42D3-A456-426614174000");
+  assert.equal(attempt.status, "awaiting_payment");
+  assert.equal(requests[1].path, "/membership/activation-attempt/123e4567-e89b-42d3-a456-426614174000");
+  assert.equal(requests[1].method, "GET");
+});
+
+test("Task #1901 membership contract: renewal fields, new event types, and Plus renewal cancellation", async () => {
+  const intent = { tier: "plus", at: "2027-01-15T00:00:00.000Z", status: "scheduled", cancelable: true, family: false };
+  const updated = {
+    isMember: true, tier: "plus", status: "active", paymentStatus: "succeeded",
+    cancelAtPeriodEnd: false, canResume: false, currentPeriodEnd: "2027-01-15T00:00:00.000Z",
+    epdSubscriptionActive: false, scheduledRenewalIntent: intent, scheduledTierChange: null,
+    recentEvents: [
+      { id: 7, eventType: "scheduled_plus_renewal_canceled", source: "self", occurredAt: "2026-11-30T00:00:00.000Z" },
+      { id: 8, eventType: "monthly_reporting_updated", source: "admin", occurredAt: "2026-11-30T00:00:00.000Z" },
+    ],
+  };
+  const requests = [];
+  const client = makeClient(async (url, init) => {
+    const path = contractPath(url);
+    requests.push({ path, method: init.method, body: init.body });
+    if (path === "/membership" && init.method === "GET") return jsonResponse(updated);
+    if (path === "/membership/plus-renewal-intent" && init.method === "DELETE") {
+      return jsonResponse({ ...updated, scheduledRenewalIntent: null });
+    }
+    throw new Error(`Unexpected mocked route ${init.method} ${path}`);
+  });
+  const loaded = await client.getMembership();
+  assert.equal(loaded.epdSubscriptionActive, false);
+  assert.deepEqual(loaded.scheduledRenewalIntent, intent);
+  assert.equal(loaded.recentEvents[0].eventType, "scheduled_plus_renewal_canceled");
+  const cancelled = await client.cancelMembershipPlusRenewalIntent();
+  assert.equal(cancelled.scheduledRenewalIntent, null);
+  const deleteRequest = requests.find((request) => request.method === "DELETE");
+  assert.equal(deleteRequest.path, "/membership/plus-renewal-intent");
+  assert.equal(deleteRequest.body ?? null, null);
+
+  // The backend deployed before Task #1901 omits both fields.
+  const legacyClient = makeClient(async () => jsonResponse({
+    isMember: true, tier: "base", cancelAtPeriodEnd: false, recentEvents: [],
+  }));
+  const legacy = await legacyClient.getMembership();
+  assert.equal(Object.hasOwn(legacy, "epdSubscriptionActive"), false);
+  assert.equal(Object.hasOwn(legacy, "scheduledRenewalIntent"), false);
+
+  // An unknown intent status is a schema failure, not a guess.
+  const badClient = makeClient(async () => jsonResponse({ ...updated, scheduledRenewalIntent: { ...intent, status: "active" } }));
+  await assert.rejects(() => badClient.getMembership());
 });

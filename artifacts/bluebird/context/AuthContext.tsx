@@ -31,6 +31,8 @@ import { clearMemberConnectionsCache } from '@/lib/memberConnections';
 import { clearMemberMessagesCache } from '@/lib/memberMessages';
 import { revokeHeldClerkPushToken } from '@/lib/clerkPushRuntime';
 import { clearDashboardMembershipCache } from '@/lib/membershipDashboardRead';
+import { clearClerkProfileCache } from '@/lib/clerkProfileCache';
+import { clearPersistedMembershipActivationAttempt } from '@/lib/membershipMobileHandoff';
 import type { ProductionCurrentUser } from '@/lib/productionAuthApi';
 import {
   CLERK_STARTUP_TIMEOUT_MS,
@@ -330,6 +332,13 @@ function ActiveAuthProvider({
       clearMemberConnectionsCache();
       clearMemberMessagesCache();
       clearAiConciergeCache();
+      clearClerkProfileCache();
+      // The first identity after launch is not an account change. Keep the
+      // persisted checkout attempt (scoped to its Clerk user) so a return from
+      // browser checkout after iOS ended the app can still be confirmed.
+      if (previousClerkIdentity.current !== undefined) {
+        void clearPersistedMembershipActivationAttempt();
+      }
       previousClerkIdentity.current = nextIdentity;
     }
     setToken(null);
@@ -543,6 +552,8 @@ function ActiveAuthProvider({
       clearMemberConnectionsCache();
       clearMemberMessagesCache();
       clearAiConciergeCache();
+      clearClerkProfileCache();
+      void clearPersistedMembershipActivationAttempt();
       queryClient.clear();
       setClerkMemberResolution({ status: 'signed_out' });
       await clerkSession?.signOut();
@@ -573,6 +584,8 @@ function ActiveAuthProvider({
     clearMemberConnectionsCache();
     clearMemberMessagesCache();
     clearAiConciergeCache();
+    clearClerkProfileCache();
+    void clearPersistedMembershipActivationAttempt();
     queryClient.clear();
     router.replace('/(auth)/welcome');
   };

@@ -21,6 +21,27 @@ import {
   ReferralContractUnavailableError,
   type ReferralSnapshot,
 } from './referralProgram';
+import {
+  assertMembershipBillingAvailable,
+  buildMembershipActivationBody,
+  buildMembershipBillingBody,
+  buildMembershipPreviewPricingBody,
+  buildMembershipUpgradePreviewBody,
+  type MembershipActivationInput,
+  type MembershipPaymentMethodInput,
+} from './membershipCheckout';
+import {
+  buildMembershipActivationAttemptBody,
+  parseMembershipActivationAttempt,
+} from './membershipActivation';
+import {
+  buildMembershipMobileHandoffBody,
+  membershipMobileHandoffAllowed,
+  MembershipMobileHandoffUnavailableError,
+  parseMembershipMobileHandoffResponse,
+  type MembershipMobileHandoffInput,
+} from './membershipMobileHandoffCore';
+import type { MembershipPaymentConfig } from './membershipCheckout';
 
 /**
  * This provider is deliberately isolated from AuthContext and demo JWT storage.
@@ -257,9 +278,10 @@ export interface ProductionSubscriptionEvent {
   eventType:
     | 'activated' | 'tier_changed' | 'scheduled_cancel' | 'resumed' | 'expired'
     | 'canceled' | 'plan_decision_none' | 'scheduled_tier_change'
-    | 'scheduled_tier_change_canceled' | 'tos_accepted' | 'payment_method_updated'
-    | 'period_end_changed' | 'refund_issued' | 'manual_charge_edited'
-    | 'manual_charge_deleted' | 'epd_reconciled' | 'epd_webhook_received';
+    | 'scheduled_tier_change_canceled' | 'scheduled_plus_renewal_canceled' | 'tos_accepted'
+    | 'payment_method_updated' | 'period_end_changed' | 'refund_issued' | 'manual_charge_edited'
+    | 'manual_charge_deleted' | 'monthly_reporting_updated' | 'epd_reconciled'
+    | 'epd_webhook_received';
   fromTier?: Nullable<MembershipTier>;
   toTier?: Nullable<MembershipTier>;
   source: 'self' | 'admin' | 'system';
@@ -278,10 +300,29 @@ export interface ProductionMembership {
   paymentStatus?: Nullable<'none' | 'pending' | 'succeeded' | 'failed'>;
   paymentMethod?: Nullable<ProductionPaymentMethodOnFile>;
   scheduledTierChange?: Nullable<{ to: MembershipTier; at: string }>;
+  /**
+   * Task #1901. Absent on the backend deployed before it, so undefined means
+   * "not reported", never "no subscription".
+   */
+  epdSubscriptionActive?: boolean;
+  /** Task #1901. undefined: not reported. null: no scheduled Plus renewal. */
+  scheduledRenewalIntent?: Nullable<ProductionScheduledRenewalIntent>;
   recentEvents: ProductionSubscriptionEvent[];
   lastPaidAmountCents?: Nullable<number>;
   lastDiscountPercent?: Nullable<number>;
   metaPurchase?: Nullable<{ eventId: string; valueCents?: Nullable<number>; currency: string }>;
+}
+
+export const SCHEDULED_RENEWAL_INTENT_STATUSES = [
+  'scheduled', 'processing', 'pending', 'failed', 'manual_review',
+] as const;
+
+export interface ProductionScheduledRenewalIntent {
+  tier: 'plus';
+  at: string;
+  status: (typeof SCHEDULED_RENEWAL_INTENT_STATUSES)[number];
+  cancelable: boolean;
+  family: boolean;
 }
 
 export interface ProductionInviteCode {
@@ -674,6 +715,14 @@ export const PRODUCTION_AUTH_PATHS = {
   referrals: '/me/referrals',
   validateInvite: '/invites/validate',
   previewMembershipPricing: '/membership/preview-pricing',
+  previewMembershipUpgrade: '/membership/upgrade-preview',
+  activateMembership: '/membership/activate',
+  createMembershipActivationAttempt: '/membership/activation-attempt',
+  membershipMobileCheckoutHandoff: '/membership/mobile-checkout/handoff',
+  replaceMembershipPaymentMethod: '/membership/payment-method',
+  cancelMembership: '/membership/cancel',
+  resumeMembership: '/membership/resume',
+  plusRenewalIntent: '/membership/plus-renewal-intent',
   trips: '/trips',
   phoneVerificationStart: '/me/phone-verification/start',
   phoneVerificationCheck: '/me/phone-verification/check',
@@ -895,9 +944,22 @@ function parseProfile(value: unknown): ProductionUserProfile {
 /**
  * Diagnostic-only projection for the explicit Development recovery action.
  * This never returns profile values and does not make a malformed profile a
- * valid ProductionUserProfile. GET /api/me/profile remains strict; profile PUT
- * responses are parsed as the CurrentUser projection.
+ * valid ProductionUserProfile. GET /api/me/profile remains strict. A profile
+ * PUT may return either the CurrentUser projection or the updated UserProfile.
  */
+export type ProductionProfileUpdateResult = ProductionCurrentUser | ProductionUserProfile;
+
+function parseProfileUpdateResponse(value: unknown): ProductionProfileUpdateResult {
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    typeof (value as Record<string, unknown>).isAuthenticated === 'boolean'
+  ) {
+    return parseCurrentUser(value);
+  }
+  return parseProfile(value);
+}
 export function parseProfileDiagnosticSummary(value: unknown): ProductionProfileDiagnosticSummary {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return {
@@ -1053,7 +1115,8 @@ const subscriptionEventTypes = [
   'activated', 'tier_changed', 'scheduled_cancel', 'resumed', 'expired', 'canceled',
   'plan_decision_none', 'scheduled_tier_change', 'scheduled_tier_change_canceled',
   'tos_accepted', 'payment_method_updated', 'period_end_changed', 'refund_issued',
-  'manual_charge_edited', 'manual_charge_deleted', 'epd_reconciled', 'epd_webhook_received',
+  'scheduled_plus_renewal_canceled', 'manual_charge_edited', 'manual_charge_deleted',
+  'monthly_reporting_updated', 'epd_reconciled', 'epd_webhook_received',
 ] as const;
 
 function parseSubscriptionEvent(value: unknown, field: string): ProductionSubscriptionEvent {
@@ -1067,6 +1130,17 @@ function parseSubscriptionEvent(value: unknown, field: string): ProductionSubscr
     ...(toTier === undefined ? {} : { toTier }),
     source: enumValue(raw.source, ['self', 'admin', 'system'] as const, `${field}.source`),
     occurredAt: stringValue(raw.occurredAt, `${field}.occurredAt`),
+  };
+}
+
+export function parseScheduledRenewalIntent(value: unknown, field = 'membership.scheduledRenewalIntent'): ProductionScheduledRenewalIntent {
+  const raw = objectValue(value, field);
+  return {
+    tier: enumValue(raw.tier, ['plus'] as const, `${field}.tier`),
+    at: stringValue(raw.at, `${field}.at`),
+    status: enumValue(raw.status, SCHEDULED_RENEWAL_INTENT_STATUSES, `${field}.status`),
+    cancelable: booleanValue(raw.cancelable, `${field}.cancelable`),
+    family: booleanValue(raw.family, `${field}.family`),
   };
 }
 
@@ -1101,6 +1175,11 @@ function parseMembership(value: unknown): ProductionMembership {
     };
   });
   if (scheduledTierChange !== undefined) result.scheduledTierChange = scheduledTierChange;
+  const epdSubscriptionActive = optional(raw, 'epdSubscriptionActive', 'membership', booleanValue);
+  if (epdSubscriptionActive !== undefined) result.epdSubscriptionActive = epdSubscriptionActive;
+  const scheduledRenewalIntent = optional(raw, 'scheduledRenewalIntent', 'membership', (item, field) =>
+    nullable(item, field, parseScheduledRenewalIntent));
+  if (scheduledRenewalIntent !== undefined) result.scheduledRenewalIntent = scheduledRenewalIntent;
   for (const key of ['lastPaidAmountCents', 'lastDiscountPercent'] as const) {
     const parsed = optional(raw, key, 'membership', (item, field) => nullable(item, field, integerValue));
     if (parsed !== undefined) result[key] = parsed;
@@ -1666,7 +1745,7 @@ export function createAuthenticatedProductionApiClient(options: ProductionAuthAp
       return request(
         PRODUCTION_AUTH_PATHS.profile,
         'PUT',
-        parseCurrentUser,
+        parseProfileUpdateResponse,
         requestOptions,
         projectRequestBody(data, [
           'firstName', 'lastName', 'dob', 'gender', 'homeAirportCode', 'favoriteCityKeys',
@@ -1752,22 +1831,145 @@ export function createAuthenticatedProductionApiClient(options: ProductionAuthAp
       );
     },
     previewMembershipPricing: (
-      data: { tier: MembershipTier; inviteCode?: string },
+      data: {
+        tier: MembershipTier;
+        inviteCode?: string;
+        couponCode?: string;
+        family?: boolean;
+      },
       requestOptions?: ProductionRequestOptions,
-    ) => {
-      if (!data || !['base', 'plus'].includes(data.tier)) schemaFailure('membershipPricingPreview.tier');
-      const inviteCode = data.inviteCode?.trim().toUpperCase();
-      if (inviteCode && !/^BB-[A-Z0-9][A-Z0-9-]{1,31}$/.test(inviteCode)) {
-        schemaFailure('membershipPricingPreview.inviteCode');
-      }
+    ) => request(
+      PRODUCTION_AUTH_PATHS.previewMembershipPricing,
+      'POST',
+      parseMembershipPricingPreview,
+      requestOptions,
+      buildMembershipPreviewPricingBody(data),
+    ),
+    /**
+     * Quote for an active Base member moving to Plus. The response does not
+     * change the membership.
+     */
+    previewMembershipUpgrade: (requestOptions?: ProductionRequestOptions) => request(
+      PRODUCTION_AUTH_PATHS.previewMembershipUpgrade,
+      'POST',
+      parseMembershipPricingPreview,
+      requestOptions,
+      buildMembershipUpgradePreviewBody(),
+    ),
+    /**
+     * Opens or reuses the account's activation attempt. Disabled until the
+     * attempt API is deployed. The body is empty and carries no card data.
+     */
+    createMembershipActivationAttempt: async (requestOptions?: ProductionRequestOptions) => {
+      assertMembershipBillingAvailable();
       return request(
-        PRODUCTION_AUTH_PATHS.previewMembershipPricing,
+        PRODUCTION_AUTH_PATHS.createMembershipActivationAttempt,
         'POST',
-        parseMembershipPricingPreview,
+        parseMembershipActivationAttempt,
         requestOptions,
-        { tier: data.tier, ...(inviteCode ? { inviteCode } : {}) },
+        buildMembershipActivationAttemptBody(),
       );
     },
+    /**
+     * Starts Task #1880 browser handoff. Requires payment-config
+     * mobileCheckout.enabled. Never opens an embedded card WebView.
+     */
+    createMembershipMobileCheckoutHandoff: async (
+      data: MembershipMobileHandoffInput,
+      paymentConfig: MembershipPaymentConfig | null,
+      requestOptions?: ProductionRequestOptions,
+    ) => {
+      if (!membershipMobileHandoffAllowed(paymentConfig)) {
+        throw new MembershipMobileHandoffUnavailableError();
+      }
+      return request(
+        PRODUCTION_AUTH_PATHS.membershipMobileCheckoutHandoff,
+        'POST',
+        parseMembershipMobileHandoffResponse,
+        requestOptions,
+        buildMembershipMobileHandoffBody(data),
+      );
+    },
+    /**
+     * Authoritative activation-attempt read. Callback query params are hints only.
+     */
+    getMembershipActivationAttempt: (
+      attemptId: string,
+      requestOptions?: ProductionRequestOptions,
+    ) => {
+      const id = attemptId.trim().toLowerCase();
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) {
+        schemaFailure('membershipActivationAttempt.attemptId');
+      }
+      return request(
+        `${PRODUCTION_AUTH_PATHS.createMembershipActivationAttempt}/${id}`,
+        'GET',
+        parseMembershipActivationAttempt,
+        requestOptions,
+      );
+    },
+    /**
+     * Prepared activation contract. Disabled until tokenization is approved.
+     * A future success must be followed by getMembership(); the activation
+     * response is not a local membership activation.
+     */
+    activateMembership: async (
+      data: MembershipActivationInput,
+      requestOptions?: ProductionRequestOptions,
+    ) => {
+      assertMembershipBillingAvailable();
+      return request(
+        PRODUCTION_AUTH_PATHS.activateMembership,
+        'POST',
+        parseMembership,
+        requestOptions,
+        buildMembershipActivationBody(data),
+      );
+    },
+    replaceMembershipPaymentMethod: async (
+      data: MembershipPaymentMethodInput,
+      requestOptions?: ProductionRequestOptions,
+    ) => {
+      assertMembershipBillingAvailable();
+      return request(
+        PRODUCTION_AUTH_PATHS.replaceMembershipPaymentMethod,
+        'POST',
+        parseMembership,
+        requestOptions,
+        { billing: buildMembershipBillingBody(data.billing) },
+      );
+    },
+    cancelMembership: async (requestOptions?: ProductionRequestOptions) => {
+      assertMembershipBillingAvailable();
+      return request(
+        PRODUCTION_AUTH_PATHS.cancelMembership,
+        'POST',
+        parseMembership,
+        requestOptions,
+        {},
+      );
+    },
+    resumeMembership: async (requestOptions?: ProductionRequestOptions) => {
+      assertMembershipBillingAvailable();
+      return request(
+        PRODUCTION_AUTH_PATHS.resumeMembership,
+        'POST',
+        parseMembership,
+        requestOptions,
+        {},
+      );
+    },
+    /**
+     * Cancels a still-scheduled Plus renewal (Task #1901). No body. Returns
+     * the full membership. Call only when scheduledRenewalIntent.cancelable.
+     * This never charges and is not behind the billing flag.
+     */
+    cancelMembershipPlusRenewalIntent: (requestOptions?: ProductionRequestOptions) => request(
+      PRODUCTION_AUTH_PATHS.plusRenewalIntent,
+      'DELETE',
+      parseMembership,
+      requestOptions,
+    ),
     listTrips: (requestOptions?: ProductionRequestOptions) =>
       request(PRODUCTION_AUTH_PATHS.trips, 'GET', parseTrips, requestOptions),
     /**
