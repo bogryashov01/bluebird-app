@@ -412,18 +412,31 @@ export function presentAccountDeletionConflict(conflictCode: string | null): str
       return 'Your account is linked to flight records that require review before deletion. Please contact Bluebird support.';
     case 'billing_configuration':
       return 'Your membership billing details require review before your account can be deleted. Please contact Bluebird support.';
+    case 'staff_account':
+      return 'This is a Bluebird staff account. An organization administrator must close it. Your account was not deleted.';
+    case 'external_message_record':
+      return 'Your account is linked to messaging records that require review before deletion. Please contact Bluebird support.';
     default:
       return 'Bluebird cannot delete this account right now because of an operational restriction. Your account was not deleted.';
   }
 }
 
-/** One line per distinct blocker message. Identical fallback copy is not repeated. */
+const GENERIC_DELETION_BLOCK = presentAccountDeletionConflict(null);
+
+/**
+ * One line per distinct blocker. Known codes use app copy; a code the app does
+ * not recognise shows the server's action text, so a real blocker is never
+ * collapsed into the generic restriction line. Identical lines are not repeated.
+ */
 export function presentAccountDeletionBlockerMessages(
   blockers: readonly AccountDeletionBlocker[],
 ): string[] {
   const messages: string[] = [];
   for (const blocker of blockers) {
-    const message = presentAccountDeletionConflict(blocker.code);
+    const known = presentAccountDeletionConflict(blocker.code);
+    const message = known === GENERIC_DELETION_BLOCK && blocker.code !== 'account_deletion_blocked' && blocker.action
+      ? blocker.action
+      : known;
     if (!messages.includes(message)) messages.push(message);
   }
   if (messages.length === 0) {

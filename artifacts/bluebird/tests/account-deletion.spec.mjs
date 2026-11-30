@@ -114,6 +114,30 @@ test('GET eligibility matches enabled/blockers/membership acknowledgement contra
   ]), [
     presentAccountDeletionConflict(null),
   ]);
+
+  // Production GET /api/me/account-deletion for the disposable test account
+  // (captured 30 Nov 2026): every blocker is shown, none collapses into the
+  // generic line.
+  const captured = parseAccountDeletionEligibility({
+    enabled: true,
+    blockers: [
+      { code: 'staff_account', action: 'Ask an organization administrator to close this staff account.' },
+      { code: 'flight_record_review', action: 'Contact Bluebird support to review flight manifests and immutable flight-event retention.' },
+      { code: 'external_message_record', action: 'Contact Bluebird support to review linked messaging records.' },
+    ],
+    requiresMembershipCancellationAcknowledgement: false,
+  });
+  assert.equal(isAccountDeletionEligible(captured), false);
+  assert.deepEqual(presentAccountDeletionBlockerMessages(captured.blockers), [
+    'This is a Bluebird staff account. An organization administrator must close it. Your account was not deleted.',
+    'Your account is linked to flight records that require review before deletion. Please contact Bluebird support.',
+    'Your account is linked to messaging records that require review before deletion. Please contact Bluebird support.',
+  ]);
+  assert.equal(presentAccountDeletionBlockerMessages(captured.blockers).includes(presentAccountDeletionConflict(null)), false);
+  // An unrecognised code shows the server action instead of the generic line.
+  assert.deepEqual(presentAccountDeletionBlockerMessages([
+    { code: 'future_hold', action: 'Contact Bluebird support to review this hold.' },
+  ]), ['Contact Bluebird support to review this hold.']);
 });
 
 test('typed confirmation requires DELETE and POST/status parsers stay strict', () => {
