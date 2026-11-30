@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollViewCompat';
 import { BluebirdLogo } from '@/components/BluebirdLogo';
 import { useColors } from '@/hooks/useColors';
+import { confirmDialog } from '@/lib/confirmDialog';
 import { useAuth as useBluebirdAuth } from '@/context/AuthContext';
 import { useClerkAuthSnapshot } from '@/lib/dormantClerkIntegration';
 import { createMainBluebirdApiIntegration } from '@/lib/mainBluebirdApi';
@@ -40,7 +41,21 @@ export default function BluebirdProfileScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const session = useClerkAuthSnapshot();
-  const { clerkMemberResolution } = useBluebirdAuth();
+  const { clerkMemberResolution, signOut } = useBluebirdAuth();
+  // The route guard sends an incomplete profile back here, so the Profile
+  // tab's Sign out is unreachable during onboarding. Offer it on this screen.
+  const onboardingIncomplete = clerkMemberResolution.status === 'profile_incomplete';
+  const signOutPromptOpen = useRef(false);
+  const confirmSignOut = async () => {
+    if (signOutPromptOpen.current) return;
+    signOutPromptOpen.current = true;
+    try {
+      const ok = await confirmDialog('Sign out?', 'Are you sure you want to sign out?', 'Sign out', true);
+      if (ok) signOut();
+    } finally {
+      signOutPromptOpen.current = false;
+    }
+  };
   const configuration = getMainBluebirdApiConfigurationOrNull();
   const verifiedCurrentUser =
     (clerkMemberResolution.status === 'profile_complete' ||
@@ -170,13 +185,25 @@ export default function BluebirdProfileScreen() {
         bottomOffset={24}
         showsVerticalScrollIndicator={false}
       >
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/profile'))}
-          style={styles.backLink}
-        >
-          <Text style={[styles.linkText, { color: colors.primary }]}>‹ Account</Text>
-        </Pressable>
+        <View style={styles.headerRow}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/profile'))}
+            style={styles.backLink}
+          >
+            <Text style={[styles.linkText, { color: colors.primary }]}>‹ Account</Text>
+          </Pressable>
+          {onboardingIncomplete ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={confirmSignOut}
+              style={styles.backLink}
+              testID="clerk-profile-onboarding-sign-out"
+            >
+              <Text style={[styles.linkText, { color: colors.primary }]}>Sign out</Text>
+            </Pressable>
+          ) : null}
+        </View>
 
         {visibleLoadState.kind === 'refreshing' ? (
           <View style={styles.refreshingRow} accessibilityRole="progressbar" testID="clerk-bluebird-profile-refreshing">
@@ -549,6 +576,7 @@ const styles = StyleSheet.create({
   refreshingRow: { minHeight: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   refreshingMark: { width: 18, height: 18 },
   loadingMark: { width: 44, height: 48 },
+  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   backLink: { alignSelf: 'flex-start', paddingVertical: 8, paddingRight: 16 },
   linkText: { fontSize: 15, fontFamily: 'Inter_600SemiBold' },
   title: { fontSize: 26, lineHeight: 32, fontFamily: 'Inter_700Bold', letterSpacing: -0.4 },
