@@ -70,8 +70,10 @@ export function adaptProductionMembershipForDashboard(
   if (typeof raw.cancelAtPeriodEnd !== 'boolean') return null;
   const status = raw.status === undefined ? null : raw.status;
   if (status !== null && !isListed(status, STATUSES)) return null;
-  // A pending payment reports the ordered tier with isMember false.
-  if (!raw.isMember && raw.tier !== null && status !== 'pending_payment') return null;
+  // A non-member may still report a tier: the ordered tier of a pending
+  // payment, or the last tier of an expired or canceled membership. Only an
+  // active status with isMember false is contradictory.
+  if (!raw.isMember && raw.tier !== null && status === 'active') return null;
   // Task #1901 fields. The backend deployed before it omits them; a missing
   // field stays null ("not reported") and never means cancelled or
   // non-renewing.
@@ -98,7 +100,9 @@ export function adaptProductionMembershipForDashboard(
   if (currentPeriodEnd === undefined) return null;
   return {
     isMember: raw.isMember,
-    tier: raw.tier,
+    // A past or pending tier is not an active plan, so it is not shown as one.
+    tier: raw.isMember ? raw.tier : null,
+    formerTier: raw.isMember ? null : raw.tier,
     status,
     paymentStatus,
     currentPeriodEnd,

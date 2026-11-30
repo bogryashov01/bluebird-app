@@ -4,8 +4,9 @@ import { router } from 'expo-router';
 import { useListNetworkingConnections } from '@workspace/api-client-react';
 import { MemberAvatar } from '@/components/MemberAvatar';
 import { useColors } from '@/hooks/useColors';
+import { MemberFeatureGate } from '@/components/MembershipRequiredScreen';
 
-export default function NetworkingConnectionsScreen() {
+function NetworkingConnectionsScreenContent() {
   const colors = useColors();
   const { data, isLoading, isError, refetch } = useListNetworkingConnections({ query: { refetchOnMount: 'always', refetchInterval: 15000 } });
   if (isLoading) return <View style={[styles.center, { backgroundColor: colors.offWhite }]}><ActivityIndicator color={colors.primary} /></View>;
@@ -46,3 +47,17 @@ const styles = StyleSheet.create({
   link: { fontFamily: 'Inter_600SemiBold', fontSize: 14 },
   chevron: { fontSize: 24 },
 });
+
+/** Connections and messages are member privileges; inactive accounts see the membership screen. */
+export default function NetworkingConnectionsScreen() {
+  return (
+    <MemberFeatureGate
+      heading="Connect with Bluebird members"
+      description="Become a Bluebird member to connect with fellow travelers, start conversations, and make the most of your journey."
+      icon="users"
+      testID="connections-membership-required"
+    >
+      <NetworkingConnectionsScreenContent />
+    </MemberFeatureGate>
+  );
+}

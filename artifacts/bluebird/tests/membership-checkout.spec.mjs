@@ -673,3 +673,14 @@ test("Task #1901 contract: gate codes, optional Collect.js fields, attempt read,
   assert.deepEqual(purchaseQuote.lines.find((line) => line.label === "Referral credit"), { label: "Referral credit", value: "$50.00" });
   assert.ok(purchaseQuote.warnings.includes("Coupon expired."));
 });
+
+
+test("expired and canceled former members get purchase checkout", () => {
+  const availability = { signupsEnabled: true, charterEnabled: false, buyNowEnabled: false };
+  for (const status of ["expired", "canceled"]) {
+    assert.equal(membershipCheckoutEntry({ membership: { isMember: false, tier: null, status }, availability })?.mode, "purchase");
+    assert.equal(membershipCheckoutEntry({ membership: { isMember: false, tier: "base", status }, availability })?.mode, "purchase");
+  }
+  // The payment gate only controls payment; the entry stays visible while it is closed.
+  assert.equal(membershipCheckoutEntry({ membership: { isMember: false, tier: null, status: null }, availability })?.mode, "purchase");
+});

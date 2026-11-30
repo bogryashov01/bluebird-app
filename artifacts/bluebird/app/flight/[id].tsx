@@ -114,6 +114,9 @@ import {
   type AirportRecord,
   type FlightView,
 } from '@/lib/productionFlights';
+import { useMemberFeatureAccess } from '@/context/MembershipEntitlementContext';
+import { openMembershipPlans } from '@/components/MembershipRequiredScreen';
+import { MEMBERSHIP_REQUIRED_MESSAGE, VIEW_MEMBERSHIP_PLANS } from '@/lib/membershipEntitlement';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function formatDate(d: string | null) {
@@ -863,6 +866,8 @@ export default function FlightDetailScreen() {
   const productionRoster =
     !localReadMode && productionQueue.kind === 'participants' ? presentProductionQueueRoster(productionQueue.rows) : null;
   const queueRosterStatus = queueHttpStatus(queueRoster.error);
+  // Queue members and connections are member privileges.
+  const memberAccess = useMemberFeatureAccess();
   const frontUserId = frontMember?.member?.userId ?? null;
   const acceptedConnection =
     acceptedConnections.data?.find((connection) => connection.memberAId === frontUserId || connection.memberBId === frontUserId) ?? null;
@@ -1726,6 +1731,20 @@ export default function FlightDetailScreen() {
                   {productionCount}
                 </Text>
               : null}
+              {memberAccess === 'membership_required' ? (
+                <View testID="flight-queue-membership-required">
+                  <Text style={[styles.queueState, { color: colors.mutedForegroundLight }]}>
+                    {MEMBERSHIP_REQUIRED_MESSAGE}
+                  </Text>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    testID="flight-queue-view-plans"
+                    onPress={openMembershipPlans}
+                  >
+                    <Text style={[styles.queueState, { color: colors.primary }]}>{VIEW_MEMBERSHIP_PLANS}</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
               <View testID="flight-queue-list">
                 {productionRoster.map((member) => {
                   const first = member.position === 1;
@@ -1752,6 +1771,7 @@ export default function FlightDetailScreen() {
                   );
                 })}
               </View>
+              )}
             </>
           : localReadMode && (queueMembers == null || myStatus?.status !== 'waiting') ?
             <Text

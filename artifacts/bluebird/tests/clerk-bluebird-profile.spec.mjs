@@ -526,6 +526,34 @@ test("membership read confirms non-members and does not infer missing optional d
   assert.equal(api.calls.some(({ method, path }) => path === "/me/profile"), false);
 });
 
+test("an ended membership is authoritative even when /me still reports the last tier", async () => {
+  // Production: /api/me isMember true / base while /api/membership is expired.
+  const expired = {
+    isMember: false,
+    tier: "base",
+    status: "expired",
+    cancelAtPeriodEnd: false,
+    paymentStatus: "none",
+    recentEvents: [],
+  };
+  const stale = await loadClerkBluebirdMembership(fakeApi({
+    me: currentUser({ isMember: true, memberTier: "base" }),
+    loadedMembership: expired,
+  }));
+  assert.equal(stale.membershipState, "available");
+  const nonMember = await loadClerkBluebirdMembership(fakeApi({
+    me: currentUser({ isMember: false, memberTier: null }),
+    loadedMembership: { ...expired, status: "canceled" },
+  }));
+  assert.equal(nonMember.membershipState, "available");
+  // A real disagreement about an active membership still fails closed.
+  const conflict = await loadClerkBluebirdMembership(fakeApi({
+    me: currentUser({ isMember: false, memberTier: null }),
+    loadedMembership: { ...expired, isMember: true, status: "active" },
+  }));
+  assert.equal(conflict.membershipState, "conflict");
+});
+
 test("membership endpoint errors preserve only the /me projection and mark details unavailable", async () => {
   const member = currentUser({ isMember: true, memberTier: "plus" });
   const api = fakeApi({

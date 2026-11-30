@@ -39,6 +39,8 @@ import { getClerkNotificationPreferencesQueryKey } from '@/lib/clerkNotification
 import { getFullAppDemoMemberOverview } from '@/lib/fullAppDemo';
 import { membershipDashboardPhase, presentMemberBenefits, presentMembershipDashboard, type MembershipBalanceRead } from '@/lib/clerkMembershipDesign';
 import { membershipCheckoutEntry } from '@/lib/membershipCheckout';
+import { classifyMembershipEntitlement } from '@/lib/membershipEntitlement';
+import { MembershipJoinView } from '@/components/MembershipJoinView';
 import { isMemberConnectionsIntegrationEnabled } from '@/lib/memberConnections';
 import {
   cancelDashboardPlusRenewalIntent,
@@ -567,6 +569,22 @@ export default function MembershipScreen() {
             Membership details are unavailable right now.
           </Text>
         </View>
+      );
+    }
+    // Accounts without an active membership get the join / renew experience
+    // instead of the member dashboard (card, balances, benefits, management).
+    const entitlement = confirmedMembershipBase ? classifyMembershipEntitlement(confirmedMembershipBase) : null;
+    if (entitlement?.kind === 'non_member' || entitlement?.kind === 'inactive') {
+      return (
+        <MembershipJoinView
+          variant={entitlement.kind === 'non_member' ? 'never' : entitlement.reason === 'expired' ? 'expired' : 'inactive'}
+          catalog={plansQuery.data}
+          catalogLoading={plansQuery.isLoading}
+          catalogError={plansQuery.isError}
+          onRetryCatalog={() => void plansQuery.refetch()}
+          topPad={topPad}
+          bottomPad={botPad}
+        />
       );
     }
     const activeMember = confirmedMembership?.isMember === true

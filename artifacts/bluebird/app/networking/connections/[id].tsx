@@ -12,7 +12,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/context/AuthContext';
 import { useColors } from '@/hooks/useColors';
 import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-export default function NetworkingThreadScreen() {
+import { MemberFeatureGate } from '@/components/MembershipRequiredScreen';
+function NetworkingThreadScreenContent() {
   const colors = useColors();
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -113,3 +114,17 @@ const styles = StyleSheet.create({
   body: { fontFamily: 'Inter_400Regular', fontSize: 14, textAlign: 'center' },
   link: { fontFamily: 'Inter_600SemiBold', fontSize: 14 },
 });
+
+/** Connections and messages are member privileges; inactive accounts see the membership screen. */
+export default function NetworkingThreadScreen() {
+  return (
+    <MemberFeatureGate
+      heading="Connect with Bluebird members"
+      description="Become a Bluebird member to connect with fellow travelers, start conversations, and make the most of your journey."
+      icon="users"
+      testID="connections-membership-required"
+    >
+      <NetworkingThreadScreenContent />
+    </MemberFeatureGate>
+  );
+}

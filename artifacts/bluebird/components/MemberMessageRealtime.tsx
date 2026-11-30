@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import { useClerkAuthSnapshot } from '@/lib/dormantClerkIntegration';
 import { getMainBluebirdApiConfigurationOrNull } from '@/lib/mainBluebirdApiConfig';
+import { useMemberFeatureAccess } from '@/context/MembershipEntitlementContext';
 import {
   isMemberMessageRealtimeEnabled,
   resolveMemberMessageGatewayConfiguration,
@@ -36,12 +37,15 @@ export function MemberMessageRealtime() {
   const foreground = useForeground();
   const clerkUserId = session?.isLoaded === true && session.isSignedIn === true ? session.userId : null;
   const getToken = session?.getToken;
+  // Messages are a member privilege: no realtime connection without an active membership.
+  const memberAccess = useMemberFeatureAccess() === 'allowed';
 
   useEffect(() => {
     const configuration = getMainBluebirdApiConfigurationOrNull();
     const gateway = resolveMemberMessageGatewayConfiguration();
     if (
       !foreground ||
+      !memberAccess ||
       !clerkUserId ||
       !getToken ||
       !gateway ||
@@ -59,7 +63,7 @@ export function MemberMessageRealtime() {
       getAccessToken: () => readFreshClerkToken(readToken),
     });
     return () => stopMemberMessageRealtime();
-  }, [clerkUserId, foreground, getToken]);
+  }, [clerkUserId, foreground, getToken, memberAccess]);
 
   return null;
 }

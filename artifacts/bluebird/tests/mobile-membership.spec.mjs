@@ -1014,8 +1014,11 @@ test('the Clerk membership screen keeps the original layout without prototype da
   ]) {
     assert.equal(clerkSource.includes(label), true, label);
   }
+  // Non-members and inactive members get the join / renew layout with the
+  // public plans; the member dashboard stays for active and pending members.
+  assert.match(clerkSource, /if \(entitlement\?\.kind === 'non_member' \|\| entitlement\?\.kind === 'inactive'\) \{\s*return \(\s*<MembershipJoinView/);
   for (const removed of [
-    'Plans',
+    '>Plans<',
     'Membership purchases are not available in the app.',
     "This Year's Usage",
     '14 / 20',
@@ -1583,4 +1586,35 @@ test('Task #1901 renewal state: recurring EPD subscription, scheduled Plus renew
   assert.equal(adaptProductionMembershipForDashboard({
     ...common, isMember: true, tier: 'base', status: 'active', paymentStatus: 'succeeded', cancelAtPeriodEnd: false,
   }).epdSubscriptionActive, null);
+});
+
+
+test('a former member (Production expired shape) sees the expired state, not a load error', () => {
+  // Field set returned by Production GET /api/membership for an expired Base member.
+  const expired = {
+    isMember: false, tier: 'base', cancelAtPeriodEnd: false, recentEvents: [], status: 'expired',
+    paymentStatus: 'none', currentPeriodStart: '2025-11-02T00:00:00.000Z', currentPeriodEnd: '2026-11-02T00:00:00.000Z',
+    startedAt: '2025-11-02T00:00:00.000Z', canceledAt: null, paymentMethod: null, scheduledTierChange: null,
+    lastPaidAmountCents: 399500, lastDiscountPercent: 0, metaPurchase: null,
+  };
+  const membership = adaptProductionMembershipForDashboard(expired);
+  assert.ok(membership, 'expired membership must not be an invalid response');
+  assert.equal(membership.tier, null, 'a past tier is not shown as the current plan');
+  const view = presentMembershipDashboard({ signedIn: true, membership, account: { resolved: true, isMember: true, memberTier: 'base' } });
+  assert.equal(view.tierBadge, 'Membership expired');
+  assert.equal(view.upgrade, null);
+  const canceled = presentMembershipDashboard({
+    signedIn: true,
+    membership: adaptProductionMembershipForDashboard({ ...expired, status: 'canceled' }),
+    account: { resolved: true, isMember: false, memberTier: null },
+  });
+  assert.equal(canceled.tierBadge, 'Membership inactive');
+  const never = presentMembershipDashboard({
+    signedIn: true,
+    membership: adaptProductionMembershipForDashboard({ isMember: false, tier: null, cancelAtPeriodEnd: false, recentEvents: [] }),
+    account: { resolved: true, isMember: false, memberTier: null },
+  });
+  assert.equal(never.tierBadge, 'Not a member yet');
+  // Still rejected: a non-member that claims an active tier.
+  assert.equal(adaptProductionMembershipForDashboard({ ...expired, status: 'active' }), null);
 });

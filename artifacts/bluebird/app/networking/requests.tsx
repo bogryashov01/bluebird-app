@@ -10,6 +10,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { MemberAvatar } from '@/components/MemberAvatar';
 import { useColors } from '@/hooks/useColors';
 import { useAuth } from '@/context/AuthContext';
+import { MemberFeatureGate } from '@/components/MembershipRequiredScreen';
 
 function requesterReview(requester: object | null | undefined): {
   firstName?: string;
@@ -28,7 +29,7 @@ function requesterReview(requester: object | null | undefined): {
   };
 }
 
-export default function NetworkingRequestsScreen() {
+function NetworkingRequestsScreenContent() {
   const colors = useColors();
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -106,3 +107,17 @@ const styles = StyleSheet.create({
   smallAction: { fontFamily: 'Inter_500Medium', fontSize: 12 },
   safety: { flexDirection: 'row', gap: 16, marginTop: 9 },
 });
+
+/** Connections and messages are member privileges; inactive accounts see the membership screen. */
+export default function NetworkingRequestsScreen() {
+  return (
+    <MemberFeatureGate
+      heading="Connect with Bluebird members"
+      description="Become a Bluebird member to connect with fellow travelers, start conversations, and make the most of your journey."
+      icon="users"
+      testID="connections-membership-required"
+    >
+      <NetworkingRequestsScreenContent />
+    </MemberFeatureGate>
+  );
+}

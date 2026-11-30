@@ -218,8 +218,22 @@ function membershipMatchesProjection(
   currentUser: ProductionCurrentUser,
   membership: ProductionMembership,
 ): boolean {
+  // The membership record is authoritative for a membership that has ended.
+  // /api/me can still report the last tier after expiry; that must not block
+  // the plans a former member is now eligible to buy. Purchase eligibility is
+  // validated again by the server.
+  if (
+    membership.isMember === false &&
+    (membership.status === 'expired' || membership.status === 'canceled')
+  ) return true;
   if (currentUser.isMember !== membership.isMember) return false;
-  if (!currentUser.isMember) return currentUser.memberTier === null && membership.tier === null;
+  // A non-member's membership may still name the last tier of an expired or
+  // canceled membership, or the ordered tier of a pending payment.
+  if (!currentUser.isMember) {
+    return currentUser.memberTier === null &&
+      membership.isMember === false &&
+      (membership.tier === null || membership.status !== 'active');
+  }
   return currentUser.memberTier !== null &&
     membership.tier !== null &&
     currentUser.memberTier === membership.tier;

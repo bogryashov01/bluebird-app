@@ -4,6 +4,10 @@ import { test } from "node:test";
 import { resolve } from "node:path";
 import { queueAcknowledgementsComplete } from "../scripts/.queue-acknowledgements.test.mjs";
 import {
+  QUEUE_MEMBERSHIP_REQUIRED_COPY,
+  isMembershipRequiredFailure,
+  membershipRecordActive,
+  queueMembershipGate,
   canReadJoinFlightQueue,
   canSubmitProductionQueueJoin,
   joinFlightConfirmNote,
@@ -723,4 +727,46 @@ test("queue acknowledgements and the international step gate the production join
   assert.equal(presentQueueCloseCountdown("2099-01-01T01:02:03.000Z", closing), "01:02:03");
   assert.equal(presentQueueCloseCountdown("not-a-time", closing), null);
   assert.equal(presentQueueCloseCountdown(null, closing), null);
+});
+
+
+test("queue actions explain the membership requirement before any request and keep members unchanged", () => {
+  // Confirmed non-member or ended membership: blocked before a request, with the plans action.
+  assert.equal(queueMembershipGate({ accountIsMember: false }), "membership_required");
+  assert.equal(queueMembershipGate({ accountIsMember: false, membershipActive: null }), "membership_required");
+  // /api/me can still report the last tier after expiry; the membership record decides.
+  assert.equal(queueMembershipGate({ accountIsMember: true, membershipActive: false }), "membership_required");
+  // Active members are unchanged.
+  assert.equal(queueMembershipGate({ accountIsMember: true, membershipActive: true }), "allowed");
+  assert.equal(queueMembershipGate({ accountIsMember: true }), "allowed");
+  // Unknown state never blocks: the backend still authorizes the join.
+  assert.equal(queueMembershipGate({ accountIsMember: null, membershipActive: null }), "allowed");
+  // The backend's membership 403 shows the same notice; other 403s do not.
+  for (const code of ["membership_required", "inactive_membership", "not_a_member"]) {
+    assert.equal(queueMembershipGate({ accountIsMember: true, membershipActive: true, failure: { status: 403, code } }), "membership_required");
+  }
+  assert.equal(isMembershipRequiredFailure({ status: 403, code: "profile_incomplete" }), false);
+  assert.equal(queueMembershipGate({ accountIsMember: true, failure: { status: 403, code: "profile_incomplete" } }), "allowed");
+  assert.equal(QUEUE_MEMBERSHIP_REQUIRED_COPY.action, "View Membership Plans");
+
+  // Membership record states (Production shapes).
+  assert.equal(membershipRecordActive({ isMember: true, status: "active" }), true);
+  assert.equal(membershipRecordActive({ isMember: false, status: "expired" }), false);
+  assert.equal(membershipRecordActive({ isMember: false, status: "canceled" }), false);
+  assert.equal(membershipRecordActive({ isMember: false, status: "pending_payment" }), false);
+  assert.equal(membershipRecordActive({ isMember: false, status: null }), false);
+
+  // Skip the Line: a membership 403 is explained, other 403s stay "Not eligible".
+  const skip = presentQueueSkipFailure({ status: 403, code: "membership_required" });
+  assert.equal(skip.title, "Membership required");
+  assert.equal(isMembershipRequiredFailure(skip), true);
+  assert.equal(presentQueueSkipFailure({ status: 403, code: "ineligible" }).title, "Not eligible");
+
+  // The join screen gates before acknowledgement and offers the plans action.
+  const join = readFileSync(resolve(import.meta.dirname, "../app/flight/join.tsx"), "utf8");
+  const gate = join.indexOf("queueMembershipGate({");
+  assert.ok(gate > 0 && gate < join.indexOf("if (!acknowledged)"), "membership gate runs before the join flow");
+  assert.match(join, /onPress: \(\) => router\.push\('\/\(tabs\)\/membership' as never\)/);
+  const status = readFileSync(resolve(import.meta.dirname, "../app/flight/queue-status.tsx"), "utf8");
+  assert.match(status, /isMembershipRequiredFailure\(mutation\.skipFailure\)[\s\S]{0,300}router\.push\('\/\(tabs\)\/membership' as never\)/);
 });

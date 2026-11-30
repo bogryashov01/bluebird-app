@@ -34,6 +34,7 @@ import { ProfilePhoneSyncError, type ProductionUserProfile } from '@/lib/product
 import { getFullAppDemoProfile } from '@/lib/fullAppDemo';
 import { presentClerkMembershipDesign } from '@/lib/clerkMembershipDesign';
 import { isMemberConnectionsIntegrationEnabled } from '@/lib/memberConnections';
+import { useMemberFeatureAccess, useMembershipEntitlement } from '@/context/MembershipEntitlementContext';
 import { isMemberSafetyEnabled } from '@/lib/memberSafety';
 import {
   IncomingConnectionPreferenceError,
@@ -111,6 +112,8 @@ export default function ProfileScreen() {
   const { user, signOut, authMode, clerkMemberResolution, demoMode } = useAuth();
   const { preference } = useTheme();
   const clerkSession = useClerkAuthSnapshot();
+  const memberAccess = useMemberFeatureAccess();
+  const { state: entitlement } = useMembershipEntitlement();
   const sharedProfile = useClerkProfile(clerkSession?.userId ?? null);
   const mainApiConfiguration = getMainBluebirdApiConfigurationOrNull();
   const localDemoFlow = demoMode || isLocalFlightReadMode();
@@ -321,7 +324,9 @@ export default function ProfileScreen() {
       clerkMemberResolution.clerkUserId === clerkSession?.userId
         ? clerkMemberResolution.currentUser
         : null;
-    const connectionsEnabled = isMemberConnectionsIntegrationEnabled();
+    // Connections are a member privilege. Saved preferences are kept and
+    // shown again when the membership is active.
+    const connectionsEnabled = isMemberConnectionsIntegrationEnabled() && memberAccess === 'allowed';
     const blockedMembersEnabled = isMemberSafetyEnabled();
     const incomingSupported = connectionsEnabled && profile?.allowIncomingConnectionRequestsSupported === true;
     const incomingValue = incomingPreference ?? profile?.allowIncomingConnectionRequests !== false;
@@ -391,7 +396,17 @@ export default function ProfileScreen() {
         }
       }
     };
-    const membershipStatus = presentClerkMembershipDesign({
+    // The shared effective-membership entitlement decides the label; the
+    // account projection's tier can still name a membership that has ended.
+    const membershipStatus = entitlement.kind === 'non_member'
+      ? 'Not a member'
+      : entitlement.kind === 'inactive'
+        ? entitlement.reason === 'expired' ? 'Membership expired' : 'Membership inactive'
+        : entitlement.kind === 'pending_payment'
+          ? 'Payment pending'
+          : entitlement.kind === 'active'
+            ? entitlement.tier === 'plus' ? 'Plus Member' : 'Base Member'
+            : presentClerkMembershipDesign({
       verifiedFirstName: firstName,
       verifiedLastName: lastName,
       membership: null,

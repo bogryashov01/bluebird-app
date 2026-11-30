@@ -211,6 +211,8 @@ export interface MembershipDashboardMembership {
   status: 'active' | 'canceled' | 'expired' | 'pending_payment' | null;
   paymentStatus: 'none' | 'pending' | 'succeeded' | 'failed' | null;
   currentPeriodEnd: string | null;
+  /** Last or ordered tier when isMember is false; never a current plan. */
+  formerTier?: 'base' | 'plus' | null;
   /** Optional so older fixtures and cached snapshots stay valid. */
   cancelAtPeriodEnd?: boolean | null;
   /** Task #1901. null or absent: not reported by the deployed backend. */
@@ -305,7 +307,7 @@ export function presentMembershipDashboard(input: {
   }
   const stateNote = membershipStateNote(membership);
   const tierBadge = snapshotTierLabel ??
-    (membership?.status === 'pending_payment'
+    (membership?.status === 'pending_payment' || (membership?.isMember === false && (membership.status === 'expired' || membership.status === 'canceled'))
       ? stateNote.badge
       : membership?.isMember === false
       ? 'Not a member yet'
@@ -444,6 +446,12 @@ function membershipStateNote(
       badge: 'Payment pending',
       note: 'Payment is still pending. A membership badge is not shown.',
     };
+  }
+  if (!membership.isMember && membership.status === 'expired') {
+    return { badge: 'Membership expired', note: 'This membership is expired.' };
+  }
+  if (!membership.isMember && membership.status === 'canceled') {
+    return { badge: 'Membership inactive', note: 'This membership is not active.' };
   }
   if (!membership.isMember) {
     return { badge: 'Not a member yet', note: null };

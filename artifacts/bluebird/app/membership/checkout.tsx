@@ -101,7 +101,7 @@ function createCheckoutApi(
 export default function MembershipCheckoutScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ activationAttemptId?: string; resumed?: string }>();
+  const params = useLocalSearchParams<{ activationAttemptId?: string; resumed?: string; tier?: string }>();
   const { authMode, demoMode } = useAuth();
   const clerkSession = useClerkAuthSnapshot();
   // getMainBluebirdApiConfigurationOrNull() returns a new object on every
@@ -114,7 +114,10 @@ export default function MembershipCheckoutScreen() {
   const plansQuery = useProductionMembershipPlans({ enabled: !demoMode && authMode === 'clerk' });
   const [loadState, setLoadState] = React.useState<LoadState>({ kind: 'loading' });
   const [attempt, setAttempt] = React.useState(0);
-  const [selectedTier, setSelectedTier] = React.useState<'base' | 'plus' | null>(null);
+  // A plan chosen on the Membership tab arrives preselected; it can still be changed here.
+  const [selectedTier, setSelectedTier] = React.useState<'base' | 'plus' | null>(
+    params.tier === 'base' || params.tier === 'plus' ? params.tier : null,
+  );
   const [inviteCode, setInviteCode] = React.useState('');
   const [couponCode, setCouponCode] = React.useState('');
   const [family, setFamily] = React.useState(false);

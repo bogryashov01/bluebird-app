@@ -8,25 +8,36 @@ import { DemoPolicyScreen } from '@/components/DemoJoinReference';
 import { ProductionReadOnlyNotice } from '@/components/ProductionReadOnlyNotice';
 import { JoinQueueLoading } from '@/components/JoinQueueLoading';
 import { useAuth } from '@/context/AuthContext';
-import { canSubmitProductionQueueJoin, formatInternationalPassPrice, parseJoinFlightDisplay, productionInternationalJoinStep } from '@/lib/joinFlightPresentation';
+import { QUEUE_MEMBERSHIP_REQUIRED_COPY, canSubmitProductionQueueJoin, formatInternationalPassPrice, parseJoinFlightDisplay, productionInternationalJoinStep, queueMembershipGate } from '@/lib/joinFlightPresentation';
 import { useProductionMembershipPlans } from '@/hooks/useProductionMembershipPlans';
 import { readPlanInternationalUnlimited } from '@/lib/productionMembershipPlans';
 import { useJoinFlightQueueRead } from '@/lib/useJoinFlightQueueRead';
 import { useProductionQueueMutation } from '@/lib/useProductionQueueMutation';
+import { useMemberFeatureAccess } from '@/context/MembershipEntitlementContext';
+import { MemberFeatureGate } from '@/components/MembershipRequiredScreen';
 import { useDemoJoinFlow } from '@/lib/demoJoinFlowStore';
 import { isProductionMemberDataSelected } from '@/lib/productionMemberRuntime';
 import { logJoinNav, useJoinNavMount } from '@/lib/joinNavDiagnostics';
 
-export default function JoinFlightScreen() {
+function JoinFlightScreenContent() {
   const params = useLocalSearchParams<Record<string, string | string[]>>();
   const flight = parseJoinFlightDisplay(params);
   const { panel: queue } = useJoinFlightQueueRead(flight?.flightId ?? 0, flight?.flightStatus ?? null);
   const { clerkMemberResolution } = useAuth();
   const plansQuery = useProductionMembershipPlans();
-  const memberTier = clerkMemberResolution.status === 'profile_complete'
+  const resolvedAccount = clerkMemberResolution.status === 'profile_complete'
     || clerkMemberResolution.status === 'profile_incomplete'
-    ? clerkMemberResolution.currentUser.memberTier
+    ? clerkMemberResolution.currentUser
     : null;
+  const memberTier = resolvedAccount?.memberTier ?? null;
+  const memberAccess = useMemberFeatureAccess();
+  const membershipActive = memberAccess === 'loading'
+    ? 'pending'
+    : memberAccess === 'allowed'
+      ? true
+      : memberAccess === 'membership_required'
+        ? false
+        : null;
   const entitlementPending = flight?.international === true && (
     plansQuery.isPending
     || clerkMemberResolution.status === 'resolving'
@@ -87,6 +98,29 @@ export default function JoinFlightScreen() {
       </>
     );
   }
+  // A confirmed non-member never reaches the join request. The backend still
+  // authorizes queue joins; its membership 403 shows this notice too.
+  if (membershipActive === 'pending' && !queueMutation.failure) {
+    return <JoinQueueLoading />;
+  }
+  if (queueMembershipGate({
+    accountIsMember: resolvedAccount ? resolvedAccount.isMember : null,
+    membershipActive: membershipActive === 'pending' ? null : membershipActive,
+    failure: queueMutation.failure,
+  }) === 'membership_required') {
+    return (
+      <ProductionReadOnlyNotice
+        flightId={flight.flightId}
+        title={QUEUE_MEMBERSHIP_REQUIRED_COPY.title}
+        description={QUEUE_MEMBERSHIP_REQUIRED_COPY.body}
+        action={{
+          label: QUEUE_MEMBERSHIP_REQUIRED_COPY.action,
+          testID: 'queue-membership-required-view-plans',
+          onPress: () => router.push('/(tabs)/membership' as never),
+        }}
+      />
+    );
+  }
   if (queue.kind === 'loading') {
     return <JoinQueueLoading />;
   }
@@ -143,5 +177,14 @@ export default function JoinFlightScreen() {
       leftMessage={queueMutation.leftMessage}
       onJoin={(consent, creditConfirmed) => { void queueMutation.join(consent, creditConfirmed); }}
     />
+  );
+}
+
+/** Joining a queue is a member privilege; loading and errors never open it. */
+export default function JoinFlightScreen() {
+  return (
+    <MemberFeatureGate testID="queue-membership-required">
+      <JoinFlightScreenContent />
+    </MemberFeatureGate>
   );
 }

@@ -11,12 +11,15 @@ interface ProductionReadOnlyNoticeProps {
   flightId?: string | number | null;
   title?: string;
   description?: string;
+  /** Replaces the default flight/Discover button. */
+  action?: { label: string; testID?: string; onPress: () => void };
 }
 
 export function ProductionReadOnlyNotice({
   flightId,
   title = 'Queue temporarily unavailable',
   description = getProductionQueueReadOnlyMessage(),
+  action,
 }: ProductionReadOnlyNoticeProps) {
   const colors = useColors();
   const validatedFlightId = parseProductionFlightId(flightId);
@@ -33,6 +36,17 @@ export function ProductionReadOnlyNotice({
         <Text style={[styles.title, { color: colors.textOnSurface }]}>{title}</Text>
         <Text style={[styles.description, { color: colors.mutedForegroundLight }]}>{description}</Text>
 
+        {action ? (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={action.label}
+            testID={action.testID}
+            style={[styles.button, { backgroundColor: colors.primary }]}
+            onPress={action.onPress}
+          >
+            <Text style={[styles.buttonText, { color: colors.primaryForeground }]}>{action.label}</Text>
+          </TouchableOpacity>
+        ) : (
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel={validatedFlightId !== null ? 'View flight details' : 'Browse flights'}
@@ -54,6 +68,7 @@ export function ProductionReadOnlyNotice({
             {validatedFlightId !== null ? 'View Flight Details' : 'Browse Flights'}
           </Text>
         </TouchableOpacity>
+        )}
       </View>
     </View>
   );

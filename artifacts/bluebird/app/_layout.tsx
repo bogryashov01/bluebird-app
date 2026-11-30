@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { MembershipEntitlementProvider } from '@/context/MembershipEntitlementContext';
 import { Platform, Text, View } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -521,9 +522,11 @@ function RoutedRoot() {
       clerkStartupAttempt={clerkStartupAttempt}
       onRetryClerkStartup={retryClerkStartup}
     >
-      <DemoJoinFlowProvider>
-        <RootLayoutNav />
-      </DemoJoinFlowProvider>
+      <MembershipEntitlementProvider>
+        <DemoJoinFlowProvider>
+          <RootLayoutNav />
+        </DemoJoinFlowProvider>
+      </MembershipEntitlementProvider>
     </AuthProvider>
   );
 

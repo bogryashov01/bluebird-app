@@ -19,6 +19,9 @@ import { useFullAppDemoQueueOptional } from '@/lib/fullAppDemoQueue';
 // ─── Aircraft images (same matching logic as Discover) ────────────────────────
 import { useAuth } from '@/context/AuthContext';
 import { isLegacyMemberQueryEnabled } from '@/lib/clerkAuthSession';
+import { useMemberFeatureAccess } from '@/context/MembershipEntitlementContext';
+import { openMembershipPlans } from '@/components/MembershipRequiredScreen';
+import { VIEW_MEMBERSHIP_PLANS } from '@/lib/membershipEntitlement';
 const AIRCRAFT_IMAGES: { match: RegExp; source: any }[] = [
   { match: /gulfstream|g280|challenger|falcon/i, source: require('@/assets/images/aircraft-heavy.jpg') },
   { match: /king air|pilatus|pc-12|turboprop/i,  source: require('@/assets/images/aircraft-turboprop.jpg') },
@@ -130,6 +133,8 @@ function TripCard({ flight, badge, badgeBlue, onPress, colors, onCancel, cancell
 // ─── Screen ──────────────────────────────────────────────────────────────────
 export default function TripsScreen() {
   const colors = useColors();
+  // Joining queues needs an active membership; existing trips stay visible.
+  const memberAccess = useMemberFeatureAccess();
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<ActiveTab>('upcoming');
   const { user, updateUser, authMode, demoMode } = useAuth();
@@ -416,6 +421,11 @@ export default function TripsScreen() {
             >
               <Text style={[styles.discoverBtnText, { color: colors.primaryForeground }]}>Browse Flights</Text>
             </TouchableOpacity>
+            {memberAccess === 'membership_required' ? (
+              <TouchableOpacity accessibilityRole="button" testID="trips-view-membership-plans" onPress={openMembershipPlans}>
+                <Text style={[styles.emptyBody, { color: colors.primary, marginTop: 12 }]}>{VIEW_MEMBERSHIP_PLANS}</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         );
       }
@@ -457,6 +467,11 @@ export default function TripsScreen() {
             >
               <Text style={[styles.discoverBtnText, { color: colors.primaryForeground }]}>Browse Flights</Text>
             </TouchableOpacity>
+            {memberAccess === 'membership_required' ? (
+              <TouchableOpacity accessibilityRole="button" testID="trips-view-membership-plans" onPress={openMembershipPlans}>
+                <Text style={[styles.emptyBody, { color: colors.primary, marginTop: 12 }]}>{VIEW_MEMBERSHIP_PLANS}</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         );
       }

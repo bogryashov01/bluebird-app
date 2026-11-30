@@ -490,6 +490,50 @@ export interface JoinFlightFailure {
   keepsExistingQueue: boolean;
 }
 
+/** Server codes that mean the account has no active membership. */
+export const MEMBERSHIP_REQUIRED_FAILURE_CODES = ['membership_required', 'inactive_membership', 'not_a_member'] as const;
+
+export function isMembershipRequiredFailure(failure: Pick<JoinFlightFailure, 'status' | 'code'> | null | undefined): boolean {
+  return failure?.status === 403
+    && (MEMBERSHIP_REQUIRED_FAILURE_CODES as readonly string[]).includes(failure.code ?? '');
+}
+
+/** True only for a membership record that currently grants access. */
+export function membershipRecordActive(membership: {
+  isMember: boolean;
+  status: 'active' | 'canceled' | 'expired' | 'pending_payment' | null;
+}): boolean {
+  return membership.isMember === true
+    && membership.status !== 'expired'
+    && membership.status !== 'canceled'
+    && membership.status !== 'pending_payment';
+}
+
+/**
+ * Queue actions need an active membership. The membership record
+ * (GET /api/membership) decides when it was read; /api/me can still report the
+ * last tier after a membership expires. Without either answer the screen does
+ * not block: the backend still authorizes every queue request, and its
+ * membership 403 shows the same notice.
+ */
+export function queueMembershipGate(input: {
+  accountIsMember: boolean | null;
+  membershipActive?: boolean | null;
+  failure?: Pick<JoinFlightFailure, 'status' | 'code'> | null;
+}): 'allowed' | 'membership_required' {
+  if (isMembershipRequiredFailure(input.failure)) return 'membership_required';
+  if (input.membershipActive === false) return 'membership_required';
+  if (input.membershipActive === true) return 'allowed';
+  if (input.accountIsMember === false) return 'membership_required';
+  return 'allowed';
+}
+
+export const QUEUE_MEMBERSHIP_REQUIRED_COPY = {
+  title: 'Membership required',
+  body: 'An active Bluebird membership is required to access this feature.',
+  action: 'View Membership Plans',
+} as const;
+
 export function presentJoinFlightFailure(input: {
   status?: number | null;
   code?: string | null;
@@ -713,6 +757,16 @@ export function presentQueueSkipFailure(input: {
       code ?? 'insufficient_credit',
       'No passes available',
       'You do not have an available Skip the Line pass. No pass use was confirmed.',
+      null,
+      true,
+    );
+  }
+  if (status === 403 && (MEMBERSHIP_REQUIRED_FAILURE_CODES as readonly string[]).includes(code ?? '')) {
+    return failure(
+      status,
+      code,
+      'Membership required',
+      'An active Bluebird membership is required to use Skip the Line. No pass use was confirmed.',
       null,
       true,
     );

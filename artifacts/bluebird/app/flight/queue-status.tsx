@@ -27,6 +27,8 @@ import {
   QUEUE_SKIP_NOTE,
   QUEUE_SKIP_UNAVAILABLE,
   QUEUE_SKIP_WINNER,
+  QUEUE_MEMBERSHIP_REQUIRED_COPY,
+  isMembershipRequiredFailure,
   presentQueueSkipLineOffer,
   canSubmitProductionQueueJoin,
 } from '@/lib/joinFlightPresentation';
@@ -56,6 +58,9 @@ import {
 } from '@/lib/currentWinnerCelebration';
 import { useJoinFlightQueueRead } from '@/lib/useJoinFlightQueueRead';
 import { useProductionQueueMutation } from '@/lib/useProductionQueueMutation';
+import { useMemberFeatureAccess } from '@/context/MembershipEntitlementContext';
+import { openMembershipPlans } from '@/components/MembershipRequiredScreen';
+import { MEMBERSHIP_REQUIRED_MESSAGE, VIEW_MEMBERSHIP_PLANS } from '@/lib/membershipEntitlement';
 
 const RING_CIRCUMFERENCE = 251;
 const OPERATIONAL_NOTICE = QUEUE_ACKNOWLEDGEMENT_ITEMS[0].label;
@@ -177,6 +182,8 @@ export default function ProductionQueueStatusScreen() {
   const flightStatus = flight?.status === 'published' ? 'published' : null;
   const { panel: queue } = useJoinFlightQueueRead(flightId ?? 0, flightStatus);
   const mutation = useProductionQueueMutation(flightId ?? 0, flight?.internationalPassRequired ?? null);
+  // Skip the Line is a member privilege; an existing queue entry stays visible.
+  const skipMemberAccess = useMemberFeatureAccess();
   const route = flight
     ? [flight.fromAirport, flight.toAirport].filter(Boolean).join(' → ')
     : '';
@@ -485,6 +492,15 @@ export default function ProductionQueueStatusScreen() {
           {mutation.skipFailure ? (
             <Text testID="queue-status-skip-error" style={[styles.hint, { color: colors.textOnSurface }]}>{mutation.skipFailure.body}</Text>
           ) : null}
+          {isMembershipRequiredFailure(mutation.skipFailure) ? (
+            <TouchableOpacity
+              testID="queue-status-skip-view-plans"
+              accessibilityRole="button"
+              onPress={() => router.push('/(tabs)/membership' as never)}
+            >
+              <Text style={[styles.hint, { color: colors.primary }]}>{QUEUE_MEMBERSHIP_REQUIRED_COPY.action}</Text>
+            </TouchableOpacity>
+          ) : null}
           {skipOffer.kind === 'loading' ? (
             <View testID="queue-status-skip-loading" accessibilityLabel="Checking Skip the Line passes" style={styles.skipLoading}>
               <ActivityIndicator color={colors.primary} />
@@ -511,7 +527,15 @@ export default function ProductionQueueStatusScreen() {
           {skipOffer.kind === 'closed' ? (
             <Text testID="queue-status-skip-closed" style={[styles.hint, { color: colors.mutedForegroundLight }]}>{QUEUE_SKIP_UNAVAILABLE}</Text>
           ) : null}
-          {skipOffer.kind === 'ready' && !mutation.skipMessage ? (
+          {skipOffer.kind === 'ready' && !mutation.skipMessage && skipMemberAccess !== 'allowed' ? (
+            <View testID="queue-status-skip-membership-required">
+              <Text style={[styles.hint, { color: colors.textOnSurface }]}>{MEMBERSHIP_REQUIRED_MESSAGE}</Text>
+              <TouchableOpacity accessibilityRole="button" testID="queue-status-skip-membership-plans" onPress={openMembershipPlans}>
+                <Text style={[styles.hint, { color: colors.primary }]}>{VIEW_MEMBERSHIP_PLANS}</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+          {skipOffer.kind === 'ready' && !mutation.skipMessage && skipMemberAccess === 'allowed' ? (
             <>
               <PrimaryButton
                 label="Use Skip the Line Pass"
