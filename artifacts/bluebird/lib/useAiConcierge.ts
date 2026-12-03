@@ -1,6 +1,7 @@
 import React from 'react';
 import { AppState, Linking } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import * as Crypto from 'expo-crypto';
 import { useClerkAuthSnapshot } from '@/lib/dormantClerkIntegration';
 import { isClerkBluebirdProfileResultCurrent } from '@/lib/clerkBluebirdProfile';
 import { getMainBluebirdApiConfigurationOrNull } from '@/lib/mainBluebirdApiConfig';
@@ -11,35 +12,31 @@ import {
   createAiConciergeClient,
   createAiConciergeClientMessageId,
   isAiConciergeIntegrationEnabled,
-  mergeAiConciergeMessages,
   readAiConciergeSnapshot,
   rememberAiConciergeSnapshot,
   retainAiConciergeForAccount,
   type AiConciergeFailure,
   type AiConciergeMessage,
 } from '@/lib/aiConcierge';
+import {
+  AI_CONCIERGE_UNCONFIRMED_COPY,
+  addPendingConciergeMessage,
+  applyConciergeHistory,
+  applyConciergeSendSuccess,
+  conciergeServerMessages,
+  isConciergeKeyTakenByOtherMessage,
+  isConciergeMessagePersisted,
+  markConciergeSendFailed,
+  type AiConciergeUiMessage,
+} from '@/lib/aiConciergeMessageState';
+import { EXTERNAL_RESOURCE_OPEN_ERROR } from '@/lib/supportResources';
 
-export type AiConciergeUiMessage =
-  | {
-    kind: 'server';
-    message: AiConciergeMessage;
-    supportUrl: string | null;
-  }
-  | {
-    kind: 'pending-user';
-    localId: string;
-    clientMessageId: string;
-    body: string;
-    createdAt: string;
-  }
-  | {
-    kind: 'failed-user';
-    localId: string;
-    clientMessageId: string;
-    body: string;
-    createdAt: string;
-    error: string;
-  };
+export type { AiConciergeUiMessage };
+
+/** Hermes has no crypto.randomUUID; expo-crypto provides a native v4 UUID. */
+function newClientMessageId(): string {
+  return createAiConciergeClientMessageId(() => Crypto.randomUUID());
+}
 
 function useForeground(): boolean {
   const [foreground, setForeground] = React.useState(AppState.currentState === 'active');
@@ -68,6 +65,8 @@ export function useAiConcierge() {
     !enabled ? 'disabled' : accountId ? 'loading' : 'signed-out',
   );
   const [message, setMessage] = React.useState<string | null>(null);
+  /** Code behind `message`, so the screen can offer the right action. */
+  const [failure, setFailure] = React.useState<AiConciergeFailure | null>(null);
   const [sending, setSending] = React.useState(false);
   const [loadingOlder, setLoadingOlder] = React.useState(false);
   const inFlight = React.useRef(false);
@@ -83,6 +82,7 @@ export function useAiConcierge() {
     setMessages([]);
     setNextBefore(null);
     setMessage(null);
+    setFailure(null);
     setSending(false);
     setLoadingOlder(false);
     setStatus(!enabled ? 'disabled' : accountId ? 'loading' : 'signed-out');
@@ -131,13 +131,14 @@ export function useAiConcierge() {
     });
   }, []);
 
+  /** Returns the loaded page, or null. Merges into the list; never drops pending or newer messages. */
   const loadLatest = React.useCallback(async (
     requestedAccountId: string,
     requestedGeneration: number,
-  ) => {
+  ): Promise<AiConciergeMessage[] | null> => {
     if (!enabled) {
       clearAiConciergeCache();
-      return;
+      return null;
     }
     const configuration = getMainBluebirdApiConfigurationOrNull();
     const client = clientForAccount();
@@ -145,50 +146,51 @@ export function useAiConcierge() {
       if (current(requestedAccountId, requestedGeneration)) {
         setStatus('error');
         setMessage(aiConciergeFailureCopy('configuration'));
+        setFailure('configuration');
       }
-      return;
+      return null;
     }
     retainAiConciergeForAccount(requestedAccountId);
     const result = await client.history({ limit: 50 });
-    if (!current(requestedAccountId, requestedGeneration)) return;
+    if (!current(requestedAccountId, requestedGeneration)) return null;
     if (result.kind === 'disabled') {
       clearAiConciergeCache();
       setMessages([]);
       setNextBefore(null);
       setStatus('disabled');
-      return;
+      return null;
     }
     if (result.kind === 'error') {
-      if (result.code === 'cancelled') return;
+      if (result.code === 'cancelled') return null;
       const cached = readAiConciergeSnapshot({
         environment: configuration.environment,
         apiBaseUrl: configuration.apiBaseUrl,
         clerkUserId: requestedAccountId,
       });
       if (cached) {
-        setMessages(cached.messages.map((item) => ({
-          kind: 'server' as const,
-          message: item,
-          supportUrl: null,
-        })));
-        setNextBefore(cached.nextBefore);
+        setMessages((currentMessages) => applyConciergeHistory(currentMessages, cached.messages));
+        setNextBefore((cursor) => cursor ?? cached.nextBefore);
         setStatus('ready');
       } else {
-        setStatus('error');
+        setStatus(messagesRef.current.length > 0 ? 'ready' : 'error');
       }
       setMessage(aiConciergeFailureCopy(result.code));
-      return;
+      setFailure(result.code);
+      return null;
     }
     const serverMessages = result.data.messages;
-    setMessages(serverMessages.map((item) => ({
-      kind: 'server' as const,
-      message: item,
-      supportUrl: null,
-    })));
-    setNextBefore(result.data.nextBefore);
+    const cursor = result.data.nextBefore;
+    setMessages((currentMessages) => {
+      const next = applyConciergeHistory(currentMessages, serverMessages);
+      remember(requestedAccountId, conciergeServerMessages(next), cursor);
+      return next;
+    });
+    // Keep an older cursor already reached via "load older".
+    setNextBefore((existing) => (existing !== null && cursor !== null && Number(existing) < Number(cursor) ? existing : cursor));
     setStatus('ready');
     setMessage(null);
-    remember(requestedAccountId, serverMessages, result.data.nextBefore);
+    setFailure(null);
+    return serverMessages;
   }, [clientForAccount, current, enabled, remember]);
 
   useFocusEffect(React.useCallback(() => {
@@ -223,12 +225,8 @@ export function useAiConcierge() {
       })
       : null;
     if (cached) {
-      setMessages(cached.messages.map((item) => ({
-        kind: 'server' as const,
-        message: item,
-        supportUrl: null,
-      })));
-      setNextBefore(cached.nextBefore);
+      setMessages((currentMessages) => applyConciergeHistory(currentMessages, cached.messages));
+      setNextBefore((cursor) => cursor ?? cached.nextBefore);
       setStatus('ready');
     }
     void loadLatest(requestedAccountId, requestedGeneration);
@@ -247,23 +245,18 @@ export function useAiConcierge() {
       if (result.kind !== 'loaded') {
         if (result.kind === 'error' && result.code !== 'cancelled') {
           setMessage(aiConciergeFailureCopy(result.code));
+          setFailure(result.code);
         }
         return;
       }
       setMessages((currentMessages) => {
-        const server = currentMessages
-          .filter((item): item is Extract<AiConciergeUiMessage, { kind: 'server' }> => item.kind === 'server')
-          .map((item) => item.message);
-        const merged = mergeAiConciergeMessages(result.data.messages, server);
-        remember(requestedAccountId, merged, result.data.nextBefore);
-        const pending = currentMessages.filter((item) => item.kind !== 'server');
-        return [
-          ...merged.map((item) => ({ kind: 'server' as const, message: item, supportUrl: null })),
-          ...pending,
-        ];
+        const next = applyConciergeHistory(currentMessages, result.data.messages);
+        remember(requestedAccountId, conciergeServerMessages(next), result.data.nextBefore);
+        return next;
       });
       setNextBefore(result.data.nextBefore);
       setMessage(null);
+      setFailure(null);
     } finally {
       if (accountRef.current === requestedAccountId) setLoadingOlder(false);
     }
@@ -271,7 +264,6 @@ export function useAiConcierge() {
 
   const applySendSuccess = React.useCallback((
     requestedAccountId: string,
-    clientMessageId: string,
     localId: string,
     result: {
       userMessage: AiConciergeMessage;
@@ -279,26 +271,14 @@ export function useAiConcierge() {
       supportUrl: string | null;
     },
   ) => {
+    // replayed: true is the same reconciliation: the returned pair is persisted.
     setMessages((currentMessages) => {
-      const withoutPending = currentMessages.filter((item) => {
-        if (item.kind === 'pending-user' || item.kind === 'failed-user') {
-          return item.localId !== localId && item.clientMessageId !== clientMessageId;
-        }
-        return true;
-      });
-      const server = withoutPending
-        .filter((item): item is Extract<AiConciergeUiMessage, { kind: 'server' }> => item.kind === 'server')
-        .map((item) => item.message);
-      const merged = mergeAiConciergeMessages(server, [result.userMessage, result.assistantMessage]);
-      remember(requestedAccountId, merged, nextBefore);
-      const supportUrl = result.assistantMessage.status === 'needs_support' ? result.supportUrl : null;
-      return merged.map((item) => ({
-        kind: 'server' as const,
-        message: item,
-        supportUrl: item.id === result.assistantMessage.id ? supportUrl : null,
-      }));
+      const next = applyConciergeSendSuccess(currentMessages, { localId, ...result });
+      remember(requestedAccountId, conciergeServerMessages(next), nextBefore);
+      return next;
     });
     setMessage(null);
+    setFailure(null);
   }, [nextBefore, remember]);
 
   const send = React.useCallback(async (
@@ -310,10 +290,12 @@ export function useAiConcierge() {
     const client = clientForAccount();
     if (!client) {
       setMessage(aiConciergeFailureCopy('configuration'));
+      setFailure('configuration');
       return false;
     }
     const text = body.trim();
-    const clientMessageId = existing?.clientMessageId ?? createAiConciergeClientMessageId();
+    // New message: fresh key. Retry of that failed message: its original key.
+    const clientMessageId = existing?.clientMessageId ?? newClientMessageId();
     const localId = existing?.localId ?? `local-${clientMessageId}`;
     const createdAt = existing?.createdAt ?? new Date().toISOString();
     const requestedAccountId = accountId;
@@ -322,62 +304,58 @@ export function useAiConcierge() {
     inFlight.current = true;
     pendingClientMessageId.current = clientMessageId;
     setSending(true);
-    setMessages((currentMessages) => {
-      const withoutSame = currentMessages.filter((item) => {
-        if (item.kind === 'pending-user' || item.kind === 'failed-user') {
-          return item.clientMessageId !== clientMessageId && item.localId !== localId;
-        }
-        return true;
-      });
-      return [
-        ...withoutSame,
-        {
-          kind: 'pending-user',
-          localId,
-          clientMessageId,
-          body: text,
-          createdAt,
-        },
-      ];
-    });
+    setMessages((currentMessages) => addPendingConciergeMessage(currentMessages, {
+      localId,
+      clientMessageId,
+      body: text,
+      createdAt,
+    }));
 
     try {
       const result = await client.send({ clientMessageId, body: text });
       if (!current(requestedAccountId, requestedGeneration)) return false;
       if (result.kind === 'disabled') {
-        setMessage(aiConciergeFailureCopy('configuration'));
+        const copy = aiConciergeFailureCopy('configuration');
+        setMessages((currentMessages) => markConciergeSendFailed(currentMessages, { localId, error: copy }));
+        setMessage(copy);
+        setFailure('configuration');
         return false;
       }
       if (result.kind === 'error') {
         if (result.code === 'conflict') {
-          await loadLatest(requestedAccountId, requestedGeneration);
-          setMessages((currentMessages) => currentMessages.filter((item) => {
-            if (item.kind === 'pending-user' || item.kind === 'failed-user') {
-              return item.clientMessageId !== clientMessageId;
-            }
-            return true;
-          }));
+          // The key is already known to the server. Reconcile from history; the
+          // question stays visible (as failed, with Retry) unless it's persisted.
           setMessage(aiConciergeFailureCopy('conflict'));
+          setFailure('conflict');
+          const page = await loadLatest(requestedAccountId, requestedGeneration);
+          if (!current(requestedAccountId, requestedGeneration)) return false;
+          if (page && isConciergeMessagePersisted(page, clientMessageId, text)) {
+            setMessages((currentMessages) => currentMessages.filter(
+              (item) => item.kind === 'server' || item.localId !== localId,
+            ));
+            setMessage(null);
+            setFailure(null);
+            return true;
+          }
+          setMessages((currentMessages) => markConciergeSendFailed(currentMessages, {
+            localId,
+            error: AI_CONCIERGE_UNCONFIRMED_COPY,
+            // The key holds a different message: Retry needs its own key.
+            ...(page && isConciergeKeyTakenByOtherMessage(page, clientMessageId, text)
+              ? { replacementClientMessageId: newClientMessageId() }
+              : {}),
+          }));
+          setMessage(AI_CONCIERGE_UNCONFIRMED_COPY);
+          setFailure('conflict');
           return false;
         }
         const copy = aiConciergeFailureCopy(result.code);
-        setMessages((currentMessages) => currentMessages.map((item) => {
-          if (item.kind === 'pending-user' && item.clientMessageId === clientMessageId) {
-            return {
-              kind: 'failed-user' as const,
-              localId: item.localId,
-              clientMessageId: item.clientMessageId,
-              body: item.body,
-              createdAt: item.createdAt,
-              error: copy,
-            };
-          }
-          return item;
-        }));
+        setMessages((currentMessages) => markConciergeSendFailed(currentMessages, { localId, error: copy }));
         setMessage(copy);
+        setFailure(result.code);
         return false;
       }
-      applySendSuccess(requestedAccountId, clientMessageId, localId, result.data);
+      applySendSuccess(requestedAccountId, localId, result.data);
       return true;
     } finally {
       if (pendingClientMessageId.current === clientMessageId) {
@@ -404,7 +382,7 @@ export function useAiConcierge() {
       await Linking.openURL(supportUrl);
       return true;
     } catch {
-      setMessage('Support couldn’t be opened right now.');
+      setMessage(EXTERNAL_RESOURCE_OPEN_ERROR);
       return false;
     }
   }, []);
@@ -418,6 +396,7 @@ export function useAiConcierge() {
     enabled,
     status,
     message,
+    failure,
     messages,
     nextBefore,
     hasOlder: nextBefore !== null,
@@ -427,6 +406,8 @@ export function useAiConcierge() {
     retryFailed,
     loadOlder,
     openSupport,
+    /** Opens an https link already validated by the reply renderer; same error copy as support links. */
+    openLink: openSupport,
     refresh,
   };
 }

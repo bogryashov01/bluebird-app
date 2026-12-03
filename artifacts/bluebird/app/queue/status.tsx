@@ -13,6 +13,7 @@ import { FloatingBackButton } from '@/components/FloatingBackButton';
 import { PrimaryButton, SecondaryButton } from '@/components/PrimaryButton';
 import { confirmDialog } from '@/lib/confirmDialog';
 import { readFlightQueue } from '@/lib/flightQueuePresentation';
+import { collapseList } from '@/lib/responsiveLayout';
 import { useGetQueueStatus, useCancelQueueEntry, useGetMembership } from '@workspace/api-client-react';
 
 import { useAuth } from '@/context/AuthContext';
@@ -23,6 +24,7 @@ import { useFullAppDemoQueueOptional } from '@/lib/fullAppDemoQueue';
 import type { FullAppDemoQueueEntry } from '@/lib/fullAppDemoQueueState';
 import { fetchFullAppDemoFlight } from '@/lib/fullAppDemoLiveReads';
 import { parseProductionFlightId } from '@/lib/productionFlights';
+import { formatMemberInitials } from '@/lib/memberNamePrivacy';
 
 // ─── Countdown hook ───────────────────────────────────────────────────────────
 // Counts down to the decision moment: the queue engine holds a real member in
@@ -171,6 +173,14 @@ function movementRows(entry: QueueEntry): { text: string; time: string }[] {
 function QueueMembersCard({ entry }: { entry: QueueEntry }) {
   const colors = useColors();
   const members = readFlightQueue(entry.queueMembers) ?? [];
+  // Inline list (no fixed-height nested scroll): long queues collapse behind
+  // "Show all", and the member's own row always stays visible.
+  const [expanded, setExpanded] = useState(false);
+  const { visible: visibleMembers, hiddenCount } = collapseList(members, {
+    limit: QUEUE_MEMBERS_COLLAPSED_LIMIT,
+    expanded,
+    keep: (member) => member.position === entry.position,
+  });
 
   return (
     <View style={[flat.card, { backgroundColor: colors.surface }]}>
@@ -183,10 +193,11 @@ function QueueMembersCard({ entry }: { entry: QueueEntry }) {
       {members.length === 0 ? (
         <Text style={[flat.membersCount, { color: colors.mutedForegroundLight }]}>No one is waiting.</Text>
       ) : (
-        <ScrollView style={flat.memberList} nestedScrollEnabled showsVerticalScrollIndicator>
-          {members.map((member) => {
+        <View style={flat.memberList}>
+          {visibleMembers.map((member) => {
             const first = member.position === members[0]?.position;
             const isCurrentMember = member.position === entry.position;
+            const initials = formatMemberInitials({ initials: member.initials }) ?? member.initials;
             return (
               <View
                 key={`${member.position}-${member.initials}-${member.memberRef ?? ''}`}
@@ -197,10 +208,10 @@ function QueueMembersCard({ entry }: { entry: QueueEntry }) {
                     borderColor: first ? colors.primary : colors.border,
                   },
                 ]}
-                accessibilityLabel={`${first ? 'First in line' : 'Queue member'} ${member.initials}, position ${member.position}`}
+                accessibilityLabel={`${first ? 'First in line' : 'Queue member'} ${initials}, position ${member.position}`}
               >
                 <Text style={[flat.memberInitials, { color: first || isCurrentMember ? colors.primary : colors.textOnSurface }]}>
-                  {member.initials}
+                  {initials}
                 </Text>
                 <Text style={[flat.memberPosition, { color: colors.mutedForegroundLight }]}>
                   #{member.position}{first ? ' · First in line' : ''}{isCurrentMember ? ' · You' : ''}
@@ -208,11 +219,26 @@ function QueueMembersCard({ entry }: { entry: QueueEntry }) {
               </View>
             );
           })}
-        </ScrollView>
+          {hiddenCount > 0 || expanded ? (
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityState={{ expanded }}
+              onPress={() => setExpanded((value) => !value)}
+              style={flat.memberToggle}
+              testID="queue-members-toggle"
+            >
+              <Text style={[flat.memberToggleText, { color: colors.primary }]}>
+                {expanded ? 'Show fewer' : `Show all ${members.length} members`}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
       )}
     </View>
   );
 }
+
+const QUEUE_MEMBERS_COLLAPSED_LIMIT = 5;
 
 function DemoQueueStatusDetails({
   entry,
@@ -841,7 +867,9 @@ const flat = StyleSheet.create({
   cardTitle: { fontFamily: 'Inter_700Bold', fontSize: 13 },
   membersHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   membersCount: { fontFamily: 'Inter_400Regular', fontSize: 12 },
-  memberList: { maxHeight: 280, marginTop: 10 },
+  memberList: { marginTop: 10 },
+  memberToggle: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  memberToggleText: { fontFamily: 'Inter_600SemiBold', fontSize: 14 },
   memberRow: {
     minHeight: 48, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8,

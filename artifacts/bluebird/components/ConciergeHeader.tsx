@@ -4,6 +4,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { useColors } from '@/hooks/useColors';
 import { BluebirdLogo } from '@/components/BluebirdLogo';
+import { useConciergeAccess } from '@/hooks/useConciergeAccess';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
+import { conciergeShowsAvailability } from '@/lib/aiConciergePresentation';
 
 /**
  * Custom stack header for the AI Concierge screen only.
@@ -12,6 +15,10 @@ import { BluebirdLogo } from '@/components/BluebirdLogo';
  * left-aligned title with an availability subtitle ("Instant answers, 24/7")
  * and a status dot. Uses the same safe-area handling as the shared
  * AppHeader (insets.top on native, fixed 67px on web).
+ *
+ * The row grows with Dynamic Type (minHeight, not height), the back button
+ * is a 44pt target, and the availability subtitle appears only when the
+ * Concierge can actually be used.
  */
 interface ConciergeHeaderProps {
   navigation: { goBack: () => void };
@@ -23,6 +30,9 @@ export function ConciergeHeader({ navigation, back }: ConciergeHeaderProps) {
   const insets = useSafeAreaInsets();
   const colors = useColors();
   const topPad = Platform.OS === 'web' ? 67 : insets.top;
+  const { readableColumn } = useResponsiveLayout();
+  const { access } = useConciergeAccess();
+  const available = conciergeShowsAvailability(access);
 
   return (
     <View
@@ -33,12 +43,13 @@ export function ConciergeHeader({ navigation, back }: ConciergeHeaderProps) {
         borderBottomColor: colors.separator,
       }}
     >
-      <View style={styles.row}>
+      <View style={[styles.row, readableColumn]}>
         {back ? (
           <TouchableOpacity
             onPress={() => navigation.goBack()}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             activeOpacity={0.6}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
             testID="header-back"
             style={styles.backBtn}
           >
@@ -47,22 +58,28 @@ export function ConciergeHeader({ navigation, back }: ConciergeHeaderProps) {
         ) : (
           <View style={styles.backBtn} />
         )}
-        <View style={[styles.avatar, { backgroundColor: colors.backgroundMid }]}>
+        <View
+          style={[styles.avatar, { backgroundColor: colors.backgroundMid }]}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
           <BluebirdLogo variant="symbol" size="small" style={styles.avatarLogo} />
         </View>
         <View style={styles.titleBlock}>
           <Text
-            numberOfLines={1}
+            accessibilityRole="header"
             style={[styles.title, { color: colors.headerForeground }]}
           >
             AI Concierge
           </Text>
-          <View style={styles.statusRow}>
+          {available ? (
+          <View style={styles.statusRow} testID="concierge-header-availability">
             <View style={[styles.statusDot, { backgroundColor: colors.primary }]} />
             <Text style={[styles.subtitle, { color: colors.primary }]}>
               Instant answers, 24/7
             </Text>
           </View>
+          ) : null}
         </View>
       </View>
     </View>
@@ -71,15 +88,16 @@ export function ConciergeHeader({ navigation, back }: ConciergeHeaderProps) {
 
 const styles = StyleSheet.create({
   row: {
-    height: 60,
+    minHeight: 60,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 8,
-    gap: 10,
+    paddingHorizontal: 4,
+    paddingVertical: 8,
+    gap: 8,
   },
   backBtn: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -97,7 +115,7 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_600SemiBold',
     fontSize: 16.5,
   },
-  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 1 },
+  statusRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5, marginTop: 1 },
   statusDot: { width: 6, height: 6, borderRadius: 3 },
   subtitle: {
     fontFamily: 'Inter_500Medium',

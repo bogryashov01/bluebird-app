@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemedTextInput } from '@/components/ThemedTextInput';
 import { useColors } from '@/hooks/useColors';
 import {
@@ -41,6 +44,7 @@ export function AccountDeletionPhoneReverificationModal({
   onDismissed,
 }: Props) {
   const colors = useColors();
+  const insets = useSafeAreaInsets();
   const [code, setCode] = useState('');
   const [safeIdentifier, setSafeIdentifier] = useState<string | null>(null);
   const [stage, setStage] = useState<'first_factor' | 'second_factor'>('first_factor');
@@ -150,9 +154,13 @@ export function AccountDeletionPhoneReverificationModal({
       animationType="fade"
       onRequestClose={closeCancelled}
     >
+      <KeyboardAvoidingView
+        style={styles.keyboard}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
       <Pressable style={styles.backdrop} onPress={closeCancelled} testID="delete-account-reverify-backdrop">
         <Pressable
-          style={[styles.sheet, { backgroundColor: colors.surface }]}
+          style={[styles.sheet, { backgroundColor: colors.surface, paddingBottom: Math.max(insets.bottom, 16) + 18 }]}
           onPress={(event) => event.stopPropagation()}
           testID="delete-account-reverify-modal"
         >
@@ -230,11 +238,13 @@ export function AccountDeletionPhoneReverificationModal({
           </TouchableOpacity>
         </Pressable>
       </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  keyboard: { flex: 1 },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.45)',
@@ -245,7 +255,6 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 22,
     paddingHorizontal: 22,
     paddingTop: 22,
-    paddingBottom: 34,
     gap: 12,
   },
   title: { fontFamily: 'Inter_700Bold', fontSize: 22, letterSpacing: -0.4 },

@@ -44,13 +44,17 @@ const UUID =
 export type AiConciergeRole = 'user' | 'assistant';
 export type AiConciergeAssistantStatus = 'answered' | 'needs_support';
 
+/** Production uses UUID conversation IDs; positive integers stay accepted. */
+export type AiConciergeConversationId = number | string;
+
 export interface AiConciergeMessage {
   id: number;
-  conversationId: number;
+  conversationId: AiConciergeConversationId;
   clientMessageId: string | null;
   role: AiConciergeRole;
   body: string;
-  status: string;
+  /** Assistant: 'answered' | 'needs_support'. User: null in Production. */
+  status: string | null;
   createdAt: string;
 }
 
@@ -60,7 +64,7 @@ export interface AiConciergeHistoryPage {
 }
 
 export interface AiConciergeSendResult {
-  conversationId: number;
+  conversationId: AiConciergeConversationId;
   userMessage: AiConciergeMessage;
   assistantMessage: AiConciergeMessage;
   replayed: boolean;
@@ -119,14 +123,47 @@ export function isAiConciergeIntegrationEnabled(input?: {
   return flag === 'true' && nativeAuthTest !== true;
 }
 
+/**
+ * A new idempotency key for each new message. React Native's Hermes runtime
+ * has no `crypto.randomUUID`, so the app passes expo-crypto's generator. The
+ * fallback is still unique per call: timestamp + per-session counter + random.
+ */
 export function createAiConciergeClientMessageId(
   randomUuid: () => string = () => globalThis.crypto?.randomUUID?.() ?? '',
 ): string {
-  const generated = randomUuid().trim();
+  let generated = '';
+  try {
+    generated = String(randomUuid() ?? '').trim();
+  } catch {
+    generated = '';
+  }
   if (UUID.test(generated)) return generated.toLowerCase();
-  // Fallback UUID shape when crypto.randomUUID is unavailable in the runtime.
-  const stamp = `${Date.now().toString(16)}${'0'.repeat(12)}`.slice(-12);
-  return `00000000-0000-4000-8000-${stamp}`.toLowerCase();
+  return fallbackClientMessageId();
+}
+
+let fallbackCounter = 0;
+
+function fallbackClientMessageId(): string {
+  const bytes = new Uint8Array(16);
+  const cryptoApi = globalThis.crypto as { getRandomValues?: (array: Uint8Array) => Uint8Array } | undefined;
+  try {
+    if (cryptoApi?.getRandomValues) cryptoApi.getRandomValues(bytes);
+    else throw new Error('no getRandomValues');
+  } catch {
+    for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.floor(Math.random() * 256);
+  }
+  let time = Date.now();
+  for (let index = 5; index >= 0; index -= 1) {
+    bytes[index] = time % 256;
+    time = Math.floor(time / 256);
+  }
+  fallbackCounter = (fallbackCounter + 1) % 0x10000;
+  bytes[10] = fallbackCounter >> 8;
+  bytes[11] = fallbackCounter & 0xff;
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 export function aiConciergeBodyIssue(body: string): 'empty' | 'too_long' | 'invalid' | null {
@@ -165,10 +202,15 @@ export function parseAiConciergeMessage(value: unknown, field: string): AiConcie
   const raw = objectValue(value, field);
   const role = stringValue(raw.role, `${field}.role`);
   if (role !== 'user' && role !== 'assistant') schemaFailure(`${field}.role`);
-  const status = stringValue(raw.status, `${field}.status`).trim();
-  if (!status) schemaFailure(`${field}.status`);
-  if (role === 'assistant' && status !== 'answered' && status !== 'needs_support') {
-    schemaFailure(`${field}.status`);
+  // Production sends status null on user messages; assistant replies keep
+  // the strict answered | needs_support contract.
+  let status: string | null = null;
+  if (role === 'assistant' || raw.status !== null) {
+    status = stringValue(raw.status, `${field}.status`).trim();
+    if (!status) schemaFailure(`${field}.status`);
+    if (role === 'assistant' && status !== 'answered' && status !== 'needs_support') {
+      schemaFailure(`${field}.status`);
+    }
   }
   const body = stringValue(raw.body, `${field}.body`);
   if (typeof body !== 'string') schemaFailure(`${field}.body`);
@@ -180,7 +222,7 @@ export function parseAiConciergeMessage(value: unknown, field: string): AiConcie
   }
   return {
     id: positiveId(raw.id, `${field}.id`),
-    conversationId: positiveId(raw.conversationId, `${field}.conversationId`),
+    conversationId: conversationIdValue(raw.conversationId, `${field}.conversationId`),
     clientMessageId,
     role,
     body,
@@ -207,7 +249,7 @@ export function parseAiConciergeSendResult(value: unknown): AiConciergeSendResul
   const assistantMessage = parseAiConciergeMessage(raw.assistantMessage, 'send.assistantMessage');
   if (userMessage.role !== 'user') schemaFailure('send.userMessage.role');
   if (assistantMessage.role !== 'assistant') schemaFailure('send.assistantMessage.role');
-  const conversationId = positiveId(raw.conversationId, 'send.conversationId');
+  const conversationId = conversationIdValue(raw.conversationId, 'send.conversationId');
   if (
     userMessage.conversationId !== conversationId ||
     assistantMessage.conversationId !== conversationId
@@ -455,6 +497,15 @@ function stringValue(value: unknown, field: string): string {
 function positiveId(value: unknown, field: string): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) schemaFailure(field);
   return value;
+}
+
+function conversationIdValue(value: unknown, field: string): AiConciergeConversationId {
+  if (typeof value === 'string') {
+    const id = value.trim();
+    if (!UUID.test(id)) schemaFailure(field);
+    return id.toLowerCase();
+  }
+  return positiveId(value, field);
 }
 
 function dateTime(value: unknown, field: string): string {

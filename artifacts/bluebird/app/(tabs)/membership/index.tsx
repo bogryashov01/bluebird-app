@@ -12,6 +12,7 @@ import { useGetMembership } from '@workspace/api-client-react';
 import { useAuth } from '@/context/AuthContext';
 import { isLegacyMemberQueryEnabled } from '@/lib/clerkAuthSession';
 import { useColors } from '@/hooks/useColors';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { useProductionMembershipPlans } from '@/hooks/useProductionMembershipPlans';
 import { useReferralProgram } from '@/hooks/useReferralProgram';
 import { StatCard } from '@/components/StatCard';
@@ -112,6 +113,7 @@ function formatMembershipDate(value: string | null | undefined): string {
 export default function MembershipScreen() {
   const insets = useSafeAreaInsets();
   const colors = useColors();
+  const { readableColumn } = useResponsiveLayout();
   const { user, authMode, demoMode, clerkMemberResolution } = useAuth();
   const clerkSession = useClerkAuthSnapshot();
   const sharedProfile = useClerkProfile(clerkSession?.userId ?? null);
@@ -615,7 +617,7 @@ export default function MembershipScreen() {
       <View style={[styles.root, { backgroundColor: colors.offWhite }]} testID="clerk-membership">
         <ScrollView
           style={{ backgroundColor: colors.offWhite }}
-          contentContainerStyle={[styles.scroll, styles.clerkScroll, { paddingTop: topPad + 12, paddingBottom: botPad + 96 }]}
+          contentContainerStyle={[styles.scroll, styles.clerkScroll, readableColumn, { paddingTop: topPad + 12, paddingBottom: botPad + 96 }]}
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.clerkHeader}>
@@ -867,7 +869,7 @@ export default function MembershipScreen() {
       <View style={[styles.root, { backgroundColor: colors.offWhite }]}>
         <ScrollView
           style={{ backgroundColor: colors.offWhite }}
-          contentContainerStyle={[styles.scroll, { paddingTop: topPad + 16, paddingBottom: botPad + 80 }]}
+          contentContainerStyle={[styles.scroll, readableColumn, { paddingTop: topPad + 16, paddingBottom: botPad + 80 }]}
           showsVerticalScrollIndicator={false}
         >
           <Text style={[styles.headerName, { color: colors.textOnSurface }]} numberOfLines={1}>
@@ -1039,7 +1041,7 @@ export default function MembershipScreen() {
     >
       <ScrollView
         style={{ backgroundColor: colors.offWhite }}
-        contentContainerStyle={[styles.scroll, { paddingTop: topPad + 16, paddingBottom: botPad + 80 }]}
+        contentContainerStyle={[styles.scroll, readableColumn, { paddingTop: topPad + 16, paddingBottom: botPad + 80 }]}
         showsVerticalScrollIndicator={false}
       >
         {/* ── Header: name + dark tier pill ── */}

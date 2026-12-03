@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, Platform, Share,
 } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
@@ -14,6 +15,7 @@ import { BluebirdLogo } from '@/components/BluebirdLogo';
 import { ProductionReadOnlyNotice } from '@/components/ProductionReadOnlyNotice';
 import { isLocalFlightReadMode } from '@/lib/productionFlights';
 import { consumeFlightWinCelebration } from '@/lib/flightWinCelebration';
+import { presentAircraftLabel } from '@/lib/aircraftPresentation';
 
 function computeArrival(departureTime?: string, duration?: string): string {
   if (!departureTime || !duration) return '';
@@ -68,7 +70,7 @@ export default function FlightConfirmedScreen() {
   const arrival = computeArrival(params.departureTime, params.duration);
   const routeLine = [params.fromCity ?? params.from, params.toCity ?? params.to]
     .filter(Boolean).join(' → ');
-  const subtitle = [routeLine, params.aircraftType].filter(Boolean).join(' · ');
+  const subtitle = [routeLine, presentAircraftLabel(params.aircraftType)].filter(Boolean).join(' · ');
 
   const handleShare = () => {
     Share.share({
@@ -101,6 +103,7 @@ export default function FlightConfirmedScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.backgroundMid }]}>
+      <StatusBar style="light" />
       {celebrating && (
         <PassCelebration
           title="Flight Secured"

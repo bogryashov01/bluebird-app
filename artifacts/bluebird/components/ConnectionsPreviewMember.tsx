@@ -4,6 +4,7 @@ import { useColors } from '@/hooks/useColors';
 import { demoMember } from '@/lib/connectionsPreview';
 import { useConnectionsPreview } from '@/lib/useConnectionsPreview';
 import { ConnectionsPreviewChrome } from '@/components/ConnectionsPreviewChrome';
+import { presentMemberName } from '@/lib/memberNamePrivacy';
 
 export function ConnectionsPreviewMember({ memberId }: { memberId: string }) {
   const colors = useColors();
@@ -11,6 +12,8 @@ export function ConnectionsPreviewMember({ memberId }: { memberId: string }) {
   const directoryMember = demoMember(memberId);
   const card = preview.members.find((member) => member.id === memberId) ?? null;
   const member = card ?? directoryMember;
+  // Full name only for an accepted demo connection; otherwise initials.
+  const name = member ? presentMemberName(member, { connectionAccepted: card?.relationship === 'connected' }) : '';
   return (
     <ConnectionsPreviewChrome title="Profile preview">
       <View style={styles.body} testID="connections-member-screen">
@@ -19,7 +22,7 @@ export function ConnectionsPreviewMember({ memberId }: { memberId: string }) {
         ) : (
           <View style={[styles.card, { backgroundColor: colors.surface }]}>
             <Text style={[styles.kicker, { color: colors.primary }]}>Demo profile</Text>
-            <Text style={[styles.name, { color: colors.textOnSurface }]}>{member.displayName}</Text>
+            <Text style={[styles.name, { color: colors.textOnSurface }]}>{name}</Text>
             <Text style={[styles.bodyText, { color: colors.mutedForegroundLight }]}>{member.headline}</Text>
             <Text style={[styles.bodyText, { color: colors.mutedForegroundLight }]}>Home airport {member.homeAirport}</Text>
             {card ? (

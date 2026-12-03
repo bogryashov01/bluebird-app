@@ -2,6 +2,8 @@
  * Local Join the Flight simulation. It never represents a production booking
  * and it has no access to the production queue client.
  */
+import { presentAircraftLabel } from './aircraftPresentation';
+
 export const DEMO_JOIN_FLOW_DEFAULT_ENABLED = false;
 export const DEMO_JOIN_FLOW_SETTING_VALUE = 'enabled';
 export const DEMO_JOIN_NOTICE = 'DEMO — No real queue entry created';
@@ -261,7 +263,7 @@ export function demoTripFromEntry(entry: DemoJoinEntry | null): DemoJoinTrip | n
     booked: false,
     flightId: entry.flightId,
     routeLabel: route || 'Simulated flight',
-    detailLabel: [places, entry.aircraft].filter(Boolean).join(' · '),
+    detailLabel: [places, presentAircraftLabel(entry.aircraft)].filter(Boolean).join(' · '),
   };
 }
 

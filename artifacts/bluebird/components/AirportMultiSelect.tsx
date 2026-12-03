@@ -358,7 +358,7 @@ export function AirportMultiSelect({
 const styles = StyleSheet.create({
   container: { flex: 1, minHeight: 0 },
   searchWrap: {
-    height: 46, marginHorizontal: 20, marginBottom: 8, paddingHorizontal: 14,
+    minHeight: 46, marginHorizontal: 20, marginBottom: 8, paddingHorizontal: 14,
     borderRadius: 14, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 8,
   },
   searchInput: {
@@ -398,7 +398,7 @@ const styles = StyleSheet.create({
   retryButton: { minHeight: 42, borderRadius: 999, paddingHorizontal: 22, justifyContent: 'center' },
   retryText: { fontSize: 14, fontFamily: 'Inter_600SemiBold' },
   footer: { paddingHorizontal: 20, paddingTop: 12, borderTopWidth: 1 },
-  actionButton: { height: 52, borderRadius: 999, justifyContent: 'center', alignItems: 'center' },
+  actionButton: { minHeight: 52, paddingHorizontal: 20, borderRadius: 999, justifyContent: 'center', alignItems: 'center' },
   actionText: { fontSize: 16, fontFamily: 'Inter_600SemiBold' },
   secondaryButton: { minHeight: 36, alignItems: 'center', justifyContent: 'flex-end' },
   secondaryText: { fontSize: 12, fontFamily: 'Inter_500Medium' },

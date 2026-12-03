@@ -8,6 +8,7 @@ import { useColors } from '@/hooks/useColors';
 import { isLocalFlightReadMode } from '@/lib/productionFlights';
 import { parseTripRouteId } from '@/lib/tripRoutes';
 import { PRODUCTION_AUTH_UNAVAILABLE_MESSAGE } from '@/lib/productionAuthState';
+import { presentAircraftLabel } from '@/lib/aircraftPresentation';
 
 function tripStatusLabel(status: string): string {
   switch (status) {
@@ -150,7 +151,7 @@ export default function TripDetailsScreen() {
               {displayDate(flight.departureDate)} · {flight.departureTime || 'Departure time unavailable'}
             </Text>
             <Text style={[styles.detail, { color: colors.mutedForegroundLight }]}>
-              {flight.aircraftType || 'Aircraft unavailable'}
+              {presentAircraftLabel(flight.aircraftType) || 'Aircraft unavailable'}
             </Text>
           </>
         ) : (

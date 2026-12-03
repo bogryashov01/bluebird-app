@@ -1,5 +1,6 @@
 import React from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BluebirdLogo } from '@/components/BluebirdLogo';
 import { useColors } from '@/hooks/useColors';
@@ -14,6 +15,7 @@ export function ClerkAccountLoading() {
       style={[styles.screen, { backgroundColor: colors.backgroundMid, paddingTop: topPad }]}
       testID="clerk-account-loading"
     >
+      <StatusBar style="light" />
       <BluebirdLogo variant="symbol" size="medium" />
       <ActivityIndicator color={colors.primary} size="large" />
       <Text style={[styles.label, { color: colors.textOnBrand }]}>Loading your account</Text>

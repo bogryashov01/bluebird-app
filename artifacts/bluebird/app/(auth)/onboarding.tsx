@@ -42,7 +42,7 @@ export default function OnboardingScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.backgroundMid, paddingTop: topPad }]}>
-      <StatusBar style={colors.scheme === 'dark' ? 'light' : 'dark'} />
+      <StatusBar style="light" />
       <View style={styles.header}>
         <View style={styles.logoCircle}>
           <BluebirdLogo variant="symbol" size="small" style={styles.logoMark} />

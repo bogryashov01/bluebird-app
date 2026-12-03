@@ -2,6 +2,7 @@ import React from 'react';
 import {
   View, Text, StyleSheet, ScrollView, Platform,
 } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
@@ -78,6 +79,7 @@ export default function InternationalNoticeScreen() {
   // Brand-navy surface in both modes — textOnBrand/mutedOnBrand tokens apply.
   return (
     <View style={[styles.container, { backgroundColor: colors.backgroundMid }]}>
+      <StatusBar style="light" />
       <FloatingBackButton variant="brand" />
 
       <ScrollView

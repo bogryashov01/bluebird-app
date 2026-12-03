@@ -234,7 +234,9 @@ test('blocked member parsing keeps profile fields and the previous id-only shape
     lastName: null,
     imageUrl: null,
   });
-  assert.equal(blockedMemberDisplayName(parsed.blocks[0]), 'Alex');
+  // Blocked members are not accepted connections: initials only.
+  assert.equal(blockedMemberDisplayName(parsed.blocks[0]), 'A.');
+  assert.equal(blockedMemberDisplayName({ firstName: 'Sarah', lastName: 'Johnson' }), 'S. J.');
   assert.equal(blockedMemberDisplayName(parsed.blocks[1]), 'Unavailable member');
   assert.equal(blockedMemberDisplayName(parsed.blocks[2]), 'Unavailable member');
   assert.equal(blockedMemberDisplayName(parsed.blocks[1]).includes('user_'), false);

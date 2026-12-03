@@ -1,4 +1,5 @@
 import { Platform, Alert } from 'react-native';
+import { presentAircraftLabel } from './aircraftPresentation';
 
 export interface FlightCalendarInfo {
   from?: string;
@@ -41,7 +42,7 @@ function eventTitle(info: FlightCalendarInfo): string {
 
 function eventNotes(info: FlightCalendarInfo): string {
   const cityRoute = [info.fromCity ?? info.from, info.toCity ?? info.to].filter(Boolean).join(' → ');
-  return [cityRoute, info.aircraftType, 'Arrive 30 minutes before departure.']
+  return [cityRoute, presentAircraftLabel(info.aircraftType), 'Arrive 30 minutes before departure.']
     .filter(Boolean)
     .join('\n');
 }

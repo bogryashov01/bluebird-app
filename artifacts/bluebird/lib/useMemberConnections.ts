@@ -13,9 +13,9 @@ import {
   subscribeMemberMessageSocketLive,
 } from '@/lib/memberMessageRealtime';
 import { subscribeMemberSafetyRefresh } from '@/lib/memberSafety';
+import { presentMemberName } from '@/lib/memberNamePrivacy';
 import {
   clearMemberConnectionsCache,
-  connectionMemberLabel,
   createMemberConnectionsClient,
   isMemberConnectionsIntegrationEnabled,
   presentConnectionRequestConflict,
@@ -641,7 +641,8 @@ export function useMemberConnections() {
       });
       return {
         ok: true,
-        notice: `Request sent to ${connectionMemberLabel(result.data.connection.recipient)}.`,
+        // A sent request is pending, not a connection: initials only.
+        notice: `Request sent to ${presentMemberName(result.data.connection.recipient, { connectionAccepted: false })}.`,
         createdOutgoing: result.data.connection,
       };
     }),

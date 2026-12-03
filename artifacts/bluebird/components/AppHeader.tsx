@@ -71,7 +71,7 @@ export function AppHeader({ navigation, options, back }: AppHeaderProps) {
 
 const styles = StyleSheet.create({
   row: {
-    height: 52,
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 8,

@@ -21,14 +21,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MemberConversationList } from '@/components/MemberConversationList';
 import { MemberInitialsAvatar, MemberProfileSheet } from '@/components/MemberProfileSheet';
 import { MemberSafetyDialogs } from '@/components/MemberSafetyDialogs';
+import { isAcceptedConnection, presentMemberName } from '@/lib/memberNamePrivacy';
 import { MemberUnblockConfirm } from '@/components/MemberUnblockConfirm';
 import { useColors } from '@/hooks/useColors';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { useClerkAuthSnapshot } from '@/lib/dormantClerkIntegration';
 import { getMainBluebirdApiConfigurationOrNull } from '@/lib/mainBluebirdApiConfig';
 import {
   connectionMemberLabel,
   discoverConnectionQuery,
-  outgoingRecipientLabel,
   type AcceptedConnection,
   type ConnectionRelationship,
   type OutgoingConnectionRequest,
@@ -65,6 +66,7 @@ type ProfileSheet =
 
 export function MemberConnectionsScreen({ showBack = false }: { showBack?: boolean }) {
   const colors = useColors();
+  const { readableColumn } = useResponsiveLayout();
   const insets = useSafeAreaInsets();
   const connections = useMemberConnections();
   const messages = useOpenAcceptedConversation();
@@ -264,6 +266,10 @@ export function MemberConnectionsScreen({ showBack = false }: { showBack?: boole
       relationshipOverride: connections.relationshipOverrides[foundMember.userId] ?? null,
     })
     : null;
+  // Search results show the full name only for an accepted connection.
+  const foundMemberName = foundMember
+    ? presentMemberName(foundMember, { connectionAccepted: discoveredState === 'connected' })
+    : '';
 
   const openConversation = (userId: string) => {
     const memberUserId = userId.trim();
@@ -295,7 +301,7 @@ export function MemberConnectionsScreen({ showBack = false }: { showBack?: boole
   return (
     <View style={[styles.root, { backgroundColor: colors.offWhite }]} testID="member-connections-screen">
       <LinearGradient colors={[wash, colors.offWhite]} locations={[0, 0.55]} style={StyleSheet.absoluteFill} />
-      <View style={[styles.header, { paddingTop: topInset + 8 }]}>
+      <View style={[styles.header, readableColumn, { paddingTop: topInset + 8 }]}>
         {showBack ? (
           <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back" onPress={() => router.back()} style={styles.back}>
             <Feather name="chevron-left" size={22} color={colors.primary} />
@@ -371,7 +377,7 @@ export function MemberConnectionsScreen({ showBack = false }: { showBack?: boole
       ) : (
         <ScrollView
           style={{ backgroundColor: colors.offWhite }}
-          contentContainerStyle={[styles.list, { paddingBottom: bottomInset }]}
+          contentContainerStyle={[styles.list, readableColumn, { paddingBottom: bottomInset }]}
           keyboardShouldPersistTaps="handled"
           refreshControl={(
             <RefreshControl
@@ -455,9 +461,9 @@ export function MemberConnectionsScreen({ showBack = false }: { showBack?: boole
           accepted
             ? connectionMemberLabel(accepted.member)
             : incoming
-              ? connectionMemberLabel(incoming.requester)
+              ? presentMemberName(incoming.requester, { connectionAccepted: isAcceptedConnection(incoming.status) })
               : discovery
-                ? connectionMemberLabel(discovery)
+                ? presentMemberName(discovery, { connectionAccepted: discoveredState === 'connected' })
                 : ''
         }
         imageUrl={
@@ -587,9 +593,9 @@ export function MemberConnectionsScreen({ showBack = false }: { showBack?: boole
             ) : null}
             {foundMember ? (
               <View testID="member-connections-match" style={[styles.matchRow, { backgroundColor: colors.surface }]}>
-                <MemberInitialsAvatar name={connectionMemberLabel(foundMember)} imageUrl={foundMember.imageUrl} />
+                <MemberInitialsAvatar name={foundMemberName} imageUrl={foundMember.imageUrl} />
                 <View style={styles.rowCopy}>
-                  <Text style={[styles.name, { color: colors.textOnSurface }]}>{connectionMemberLabel(foundMember)}</Text>
+                  <Text style={[styles.name, { color: colors.textOnSurface }]} testID="member-connections-match-name">{foundMemberName}</Text>
                   <Text style={[styles.meta, { color: colors.mutedForegroundLight }]}>
                     {discoveredState === 'connected'
                       ? 'Already connected'
@@ -753,7 +759,8 @@ function OutgoingRequestRow({
   request: OutgoingConnectionRequest;
   colors: ReturnType<typeof useColors>;
 }) {
-  const label = outgoingRecipientLabel(request.recipient);
+  // Sent requests stay pending until the recipient accepts: initials only.
+  const label = presentMemberName(request.recipient, { connectionAccepted: isAcceptedConnection(request.status) });
   return (
     <View
       accessibilityRole="text"
@@ -785,7 +792,8 @@ function IncomingRequest({
   onAccept: () => void;
   onDecline: () => void;
 }) {
-  const label = connectionMemberLabel(request.requester);
+  // Incoming requests are pending until accepted: initials only.
+  const label = presentMemberName(request.requester, { connectionAccepted: isAcceptedConnection(request.status) });
   return (
     <View style={[styles.requestRow, { borderBottomColor: colors.separator }]}>
       <TouchableOpacity
@@ -887,7 +895,9 @@ const styles = StyleSheet.create({
     gap: 12,
     overflow: 'hidden',
   },
-  dialogScroll: { maxHeight: 320 },
+  // Fill the dialog's own max height (78% of the window) instead of a fixed
+  // 320pt box, so more requests fit on tall windows and large text still scrolls.
+  dialogScroll: { flexGrow: 0, flexShrink: 1 },
   sheetTitle: { fontFamily: 'Inter_700Bold', fontSize: 22 },
   requestRow: { paddingVertical: 12, gap: 10, borderBottomWidth: StyleSheet.hairlineWidth },
   requestIdentity: { flexDirection: 'row', alignItems: 'center', gap: 12 },

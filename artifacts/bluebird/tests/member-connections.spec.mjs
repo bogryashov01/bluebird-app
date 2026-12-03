@@ -1015,7 +1015,8 @@ test("Find Member pending uses create-confirmed user IDs only — never recipien
   assert.match(screen, /discoveredState === 'outgoing'/);
   assert.match(screen, /member-connections-request-pending/);
   assert.match(screen, /pendingOutgoingRecipientUserIds/);
-  assert.match(screen, /outgoingRecipientLabel/);
+  // Sent-request rows use the privacy helper (initials until accepted).
+  assert.match(screen, /presentMemberName\(request\.recipient, \{ connectionAccepted: isAcceptedConnection\(request\.status\) \}\)/);
   assert.match(screen, /outgoingRequestPending/);
   assert.doesNotMatch(screen, /409|relationship_exists/);
   assert.doesNotMatch(screen, /request\.recipient\.userId/);

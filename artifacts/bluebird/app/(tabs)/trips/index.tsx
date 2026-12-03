@@ -7,6 +7,7 @@ import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 import { useColors } from '@/hooks/useColors';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { useListTrips, useGetQueueStatus, useCancelTrip } from '@workspace/api-client-react';
 import type { Trip, QueueEntry } from '@workspace/api-client-react';
 import { confirmDialog } from '@/lib/confirmDialog';
@@ -22,6 +23,7 @@ import { isLegacyMemberQueryEnabled } from '@/lib/clerkAuthSession';
 import { useMemberFeatureAccess } from '@/context/MembershipEntitlementContext';
 import { openMembershipPlans } from '@/components/MembershipRequiredScreen';
 import { VIEW_MEMBERSHIP_PLANS } from '@/lib/membershipEntitlement';
+import { presentAircraftLabel } from '@/lib/aircraftPresentation';
 const AIRCRAFT_IMAGES: { match: RegExp; source: any }[] = [
   { match: /gulfstream|g280|challenger|falcon/i, source: require('@/assets/images/aircraft-heavy.jpg') },
   { match: /king air|pilatus|pc-12|turboprop/i,  source: require('@/assets/images/aircraft-turboprop.jpg') },
@@ -78,7 +80,7 @@ function TripCard({ flight, badge, badgeBlue, onPress, colors, onCancel, cancell
               {flight.fromCity || 'Airport unavailable'} → {flight.toCity || 'Airport unavailable'}
             </Text>
             <Text style={[styles.cardMeta, { color: colors.mutedForeground, fontFamily: 'Inter_400Regular' }]} numberOfLines={1}>
-              {[flight.aircraftType, fmtDate(flight.departureDate, flight.departureTime)].filter(Boolean).join(' · ')}
+              {[presentAircraftLabel(flight.aircraftType), fmtDate(flight.departureDate, flight.departureTime)].filter(Boolean).join(' · ')}
             </Text>
           </>
         ) : (
@@ -133,6 +135,7 @@ function TripCard({ flight, badge, badgeBlue, onPress, colors, onCancel, cancell
 // ─── Screen ──────────────────────────────────────────────────────────────────
 export default function TripsScreen() {
   const colors = useColors();
+  const { readableColumn } = useResponsiveLayout();
   // Joining queues needs an active membership; existing trips stay visible.
   const memberAccess = useMemberFeatureAccess();
   const insets = useSafeAreaInsets();
@@ -226,7 +229,7 @@ export default function TripsScreen() {
       entry.status === 'lost' || entry.status === 'closed');
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]} testID="full-app-demo-trips">
-        <View style={[styles.header, { paddingTop: topPad + 24 }]}>
+        <View style={[styles.header, readableColumn, { paddingTop: topPad + 24 }]}>
           <Text style={[styles.headerTitle, { color: colors.foreground }]}>My Flights</Text>
           <View style={[styles.tabRow, { backgroundColor: colors.card, borderRadius: 14 }]}>
             {TABS.map((tab) => (
@@ -256,7 +259,7 @@ export default function TripsScreen() {
         ) : activeTab === 'upcoming' && wonDemoEntries.length > 0 ? (
           <ScrollView
             style={{ flex: 1, backgroundColor: colors.background }}
-            contentContainerStyle={[styles.list, { paddingBottom: bottomPad + 100 }]}
+            contentContainerStyle={[styles.list, readableColumn, { paddingBottom: bottomPad + 100 }]}
             showsVerticalScrollIndicator={false}
           >
             {wonDemoEntries.map(({ flightId, flight }) => (
@@ -279,7 +282,7 @@ export default function TripsScreen() {
         ) : activeTab === 'pending' && pendingDemoEntries.length > 0 ? (
           <ScrollView
             style={{ flex: 1, backgroundColor: colors.background }}
-            contentContainerStyle={[styles.list, { paddingBottom: bottomPad + 100 }]}
+            contentContainerStyle={[styles.list, readableColumn, { paddingBottom: bottomPad + 100 }]}
             showsVerticalScrollIndicator={false}
           >
             {pendingDemoEntries.map(({ flightId, flight, position, status }) => (
@@ -302,7 +305,7 @@ export default function TripsScreen() {
         ) : activeTab === 'past' && endedDemoEntries.length > 0 ? (
           <ScrollView
             style={{ flex: 1, backgroundColor: colors.background }}
-            contentContainerStyle={[styles.list, { paddingBottom: bottomPad + 100 }]}
+            contentContainerStyle={[styles.list, readableColumn, { paddingBottom: bottomPad + 100 }]}
             showsVerticalScrollIndicator={false}
           >
             {endedDemoEntries.map(({ flightId, flight, status }) => (
@@ -361,7 +364,7 @@ export default function TripsScreen() {
   if (!localDemoFlow) {
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]}>
-        <View style={[styles.header, { paddingTop: topPad + 24 }]}>
+        <View style={[styles.header, readableColumn, { paddingTop: topPad + 24 }]}>
           <Text style={[styles.headerTitle, { color: colors.foreground }]}>My Flights</Text>
         </View>
         <TripAvailabilityState
@@ -375,7 +378,7 @@ export default function TripsScreen() {
   if (!user) {
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]}>
-        <View style={[styles.header, { paddingTop: topPad + 24 }]}>
+        <View style={[styles.header, readableColumn, { paddingTop: topPad + 24 }]}>
           <Text style={[styles.headerTitle, { color: colors.foreground }]}>My Flights</Text>
         </View>
         <TripAvailabilityState
@@ -432,7 +435,7 @@ export default function TripsScreen() {
       return (
         <ScrollView
           style={{ flex: 1, backgroundColor: colors.background }}
-          contentContainerStyle={[styles.list, { paddingBottom: bottomPad + 100 }]}
+          contentContainerStyle={[styles.list, readableColumn, { paddingBottom: bottomPad + 100 }]}
           showsVerticalScrollIndicator={false}
         >
           {upcomingTrips.map((trip) => (
@@ -478,7 +481,7 @@ export default function TripsScreen() {
       return (
         <ScrollView
           style={{ flex: 1, backgroundColor: colors.background }}
-          contentContainerStyle={[styles.list, { paddingBottom: bottomPad + 100 }]}
+          contentContainerStyle={[styles.list, readableColumn, { paddingBottom: bottomPad + 100 }]}
           showsVerticalScrollIndicator={false}
         >
           {pendingEntries.map((entry) => (
@@ -509,7 +512,7 @@ export default function TripsScreen() {
     return (
       <ScrollView
         style={{ flex: 1, backgroundColor: colors.background }}
-        contentContainerStyle={[styles.list, { paddingBottom: bottomPad + 100 }]}
+        contentContainerStyle={[styles.list, readableColumn, { paddingBottom: bottomPad + 100 }]}
         showsVerticalScrollIndicator={false}
       >
         {pastTrips.map((trip) => (
@@ -529,7 +532,7 @@ export default function TripsScreen() {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Header */}
-      <View style={[styles.header, { paddingTop: topPad + 24 }]}>
+      <View style={[styles.header, readableColumn, { paddingTop: topPad + 24 }]}>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>My Flights</Text>
 
         {/* 3-tab pill selector */}

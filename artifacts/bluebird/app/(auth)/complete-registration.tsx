@@ -18,6 +18,7 @@ import { useCompletePhoneRegistration } from '@workspace/api-client-react';
 import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollViewCompat';
 import { useAuth } from '@/context/AuthContext';
 import { useColors } from '@/hooks/useColors';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { BluebirdLogo } from '@/components/BluebirdLogo';
 import { CLERK_AUTH_CONFIGURATION } from '@/lib/clerkAuthConfig';
 import { usePendingReferralCode } from '@/hooks/usePendingReferralCode';
@@ -25,6 +26,7 @@ import { usePendingReferralCode } from '@/hooks/usePendingReferralCode';
 export default function CompleteRegistrationScreen() {
   const insets = useSafeAreaInsets();
   const colors = useColors();
+  const { readableColumn } = useResponsiveLayout();
   const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ referralCode?: string }>();
   const { code: referralCode } = usePendingReferralCode(params.referralCode);
@@ -89,9 +91,9 @@ export default function CompleteRegistrationScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.backgroundMid, paddingTop: topPad }]}>
-      <StatusBar style={colors.scheme === 'dark' ? 'light' : 'dark'} />
+      <StatusBar style="light" />
       <KeyboardAwareScrollViewCompat
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomPad + 24 }]}
+        contentContainerStyle={[styles.scrollContent, readableColumn, { paddingBottom: bottomPad + 24 }]}
         bottomOffset={72}
         keyboardShouldPersistTaps="handled"
       >
@@ -219,13 +221,13 @@ const styles = StyleSheet.create({
   input: {
     borderWidth: 1,
     borderRadius: 12,
-    height: 52,
+    minHeight: 52,
     paddingHorizontal: 14,
     fontSize: 16,
     fontFamily: 'Inter_400Regular',
   },
   errorText: { fontSize: 13, lineHeight: 18, fontFamily: 'Inter_500Medium', marginBottom: 14 },
-  submitBtn: { height: 56, borderRadius: 999, justifyContent: 'center', alignItems: 'center' },
+  submitBtn: { minHeight: 56, borderRadius: 999, justifyContent: 'center', alignItems: 'center' },
   submitBtnDisabled: { opacity: 0.5 },
   submitBtnText: { fontSize: 16, fontFamily: 'Inter_600SemiBold' },
   backHint: { marginTop: 14, textAlign: 'center', fontSize: 12, lineHeight: 18, fontFamily: 'Inter_400Regular' },

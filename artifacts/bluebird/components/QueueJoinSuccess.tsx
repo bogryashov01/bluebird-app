@@ -4,6 +4,7 @@ import { Feather } from '@expo/vector-icons';
 import { useColors } from '@/hooks/useColors';
 import type { JoinFlightDisplay, QueueJoinSuccessModel } from '@/lib/joinFlightPresentation';
 import { formatJoinFlightDate, formatJoinFlightTime } from '@/lib/joinFlightPresentation';
+import { presentAircraftLabel } from '@/lib/aircraftPresentation';
 
 export function QueueJoinSuccess({
   flight,
@@ -38,7 +39,7 @@ export function QueueJoinSuccess({
       </Text>
       {!!route && <Text style={[styles.route, { color: colors.textOnSurface }]}>{route}</Text>}
       {!!when && <Text style={[styles.body, { color: colors.mutedForegroundLight }]}>{when}</Text>}
-      {!!flight.aircraft && <Text style={[styles.body, { color: colors.mutedForegroundLight }]}>{flight.aircraft}</Text>}
+      {!!presentAircraftLabel(flight.aircraft) && <Text style={[styles.body, { color: colors.mutedForegroundLight }]}>{presentAircraftLabel(flight.aircraft)}</Text>}
       <View style={styles.chipRow}>
         <View style={[styles.chip, { backgroundColor: colors.surface }]}>
           <Text testID="queue-join-success-position" style={[styles.chipValue, { color: colors.primary }]}>

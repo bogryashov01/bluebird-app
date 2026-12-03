@@ -16,6 +16,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/context/AuthContext';
 import { useColors } from '@/hooks/useColors';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { useProductionMembershipPlans } from '@/hooks/useProductionMembershipPlans';
 import { MembershipPaymentCollection } from '@/components/MembershipPaymentCollection';
 import { useClerkAuthSnapshot } from '@/lib/dormantClerkIntegration';
@@ -105,6 +106,7 @@ function createCheckoutApi(
 
 export default function MembershipCheckoutScreen() {
   const colors = useColors();
+  const { readableColumn } = useResponsiveLayout();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ activationAttemptId?: string; resumed?: string; tier?: string }>();
   const { authMode, demoMode } = useAuth();
@@ -586,7 +588,7 @@ export default function MembershipCheckoutScreen() {
       <ScrollView
         testID="membership-checkout"
         style={{ flex: 1 }}
-        contentContainerStyle={[styles.content, { paddingBottom: bottom + 32 }]}
+        contentContainerStyle={[styles.content, readableColumn, { paddingBottom: bottom + 32 }]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         automaticallyAdjustKeyboardInsets

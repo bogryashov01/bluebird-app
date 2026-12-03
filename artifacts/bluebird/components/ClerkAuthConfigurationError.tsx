@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { useColors } from '@/hooks/useColors';
 import { CLERK_AUTH_CONFIGURATION } from '@/lib/clerkAuthConfig';
 import {
@@ -12,6 +13,7 @@ export function ClerkAuthConfigurationError() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.backgroundMid }]}>
+      <StatusBar style="light" />
       <Text style={[styles.title, { color: colors.textOnBrand }]}>
         Sign-in unavailable
       </Text>

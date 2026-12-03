@@ -1,5 +1,6 @@
 import { Redirect } from 'expo-router';
 import { ActivityIndicator, View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { ClerkAccountLoading } from '@/components/ClerkAccountLoading';
 import { useAuth } from '@/context/AuthContext';
 import { useColors } from '@/hooks/useColors';
@@ -82,6 +83,7 @@ export default function Index() {
   if (isLoading) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.backgroundMid, justifyContent: 'center', alignItems: 'center' }}>
+        <StatusBar style="light" />
         <ActivityIndicator color={colors.primary} size="large" />
       </View>
     );

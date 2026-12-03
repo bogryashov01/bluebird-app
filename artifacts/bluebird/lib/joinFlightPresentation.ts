@@ -7,6 +7,7 @@ import { canonicalCountryCode } from './countryIdentity';
 import { parseProductionFlightId } from './productionFlights';
 import { isProductionQueueVerified } from './productionQueueReadiness';
 import { validateProductionQueueJoin, type ProductionQueueRead } from './productionQueue';
+import { presentAircraftLabel } from './aircraftPresentation';
 
 /**
  * Display facts already shown for a loaded flight. The International Pass
@@ -131,7 +132,7 @@ export function parseJoinFlightDisplay(
     toCity: displayText(params.toCity),
     departureDate: calendarDate(params.departureDate),
     departureTime: clockTime(params.departureTime),
-    aircraft: displayText(params.aircraft),
+    aircraft: presentAircraftLabel(displayText(params.aircraft)) || null,
     international: internationalFlag(params.international),
     fromCountry: airportCountry(params.fromCountry),
     toCountry: airportCountry(params.toCountry),

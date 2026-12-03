@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Platform } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import Animated, {
   useSharedValue, useAnimatedStyle, withTiming, withDelay, withSpring,
   withSequence, withRepeat, Easing, runOnJS, interpolate, cancelAnimation,
@@ -175,6 +176,8 @@ export function ApplyingPassOverlay({ phase, onDone, successHeadline, subline }:
       pointerEvents="auto"
       style={[StyleSheet.absoluteFill, styles.overlay, { backgroundColor: colors.backgroundMid }, overlayStyle]}
     >
+      {/* Brand-navy overlay in both themes: keep status bar content light. */}
+      <StatusBar style="light" />
       <Animated.View style={[styles.center, cardStyle]}>
         <View style={styles.trackWrap}>
           <Animated.View style={[styles.glow, { backgroundColor: colors.primary }, glowStyle]} />

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PrimaryButton, SecondaryButton } from '@/components/PrimaryButton';
@@ -55,6 +56,7 @@ export function ProductionInternationalNotice({
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.backgroundMid }]} testID="production-international-notice">
+      <StatusBar style="light" />
       <ScrollView contentContainerStyle={[styles.content, { paddingTop: topPad + 28 }]} showsVerticalScrollIndicator={false}>
         <View style={[styles.globe, { backgroundColor: colors.primary + '26' }]}>
           <Feather name="globe" size={20} color={colors.primary} />

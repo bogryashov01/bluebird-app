@@ -554,7 +554,8 @@ function FullAppDemoRoot() {
     <DemoAuthProvider>
       <FullAppDemoQueueProvider>
         <View style={{ flex: 1, backgroundColor: colors.background }}>
-          <StatusBar style={colors.scheme === 'dark' ? 'light' : 'dark'} />
+          {/* The status bar sits over the brand-navy demo banner in both themes. */}
+          <StatusBar style="light" />
           <View
             testID="full-app-demo-banner"
             accessibilityLabel="DEMO MODE"

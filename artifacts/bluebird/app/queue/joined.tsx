@@ -9,6 +9,7 @@ import { useColors } from '@/hooks/useColors';
 import { PrimaryButton, SecondaryButton } from '@/components/PrimaryButton';
 import { ProductionReadOnlyNotice } from '@/components/ProductionReadOnlyNotice';
 import { isLocalFlightReadMode } from '@/lib/productionFlights';
+import { presentAircraftLabel } from '@/lib/aircraftPresentation';
 
 function formatDate(d?: string) {
   if (!d) return '';
@@ -90,7 +91,7 @@ export default function QueueJoinedScreen() {
         <Animated.View style={{ opacity: opacityAnim, alignItems: 'center', gap: 6 }}>
           <Text style={[styles.title, { color: colors.textOnSurface }]}>You're in the queue</Text>
           <Text style={[styles.subtitle, { color: colors.mutedForegroundLight }]}>
-            {(params.fromCity ?? params.from)} → {(params.toCity ?? params.to)}{params.aircraftType ? ` · ${params.aircraftType}` : ''}
+            {(params.fromCity ?? params.from)} → {(params.toCity ?? params.to)}{presentAircraftLabel(params.aircraftType) ? ` · ${presentAircraftLabel(params.aircraftType)}` : ''}
           </Text>
           {!!params.departureDate && (
             <Text style={[styles.subtitle, { color: colors.mutedForegroundLight }]}>

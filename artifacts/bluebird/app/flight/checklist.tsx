@@ -65,6 +65,7 @@ import {
   winnerSelectionNotOpen,
 } from '@/lib/winnerChecklist';
 import { useWinnerActions } from '@/lib/useWinnerActions';
+import { presentAircraftLabel } from '@/lib/aircraftPresentation';
 
 export default function FlightChecklistScreen() {
   const colors = useColors();
@@ -278,7 +279,7 @@ export default function FlightChecklistScreen() {
       </Text>
       <Text style={[styles.meta, { color: colors.mutedForeground }]}>
         {formatWhen(trip.leg.departureTime)}
-        {trip.leg.aircraftType ? ` · ${trip.leg.aircraftType}` : ''}
+        {presentAircraftLabel(trip.leg.aircraftType) ? ` · ${presentAircraftLabel(trip.leg.aircraftType)}` : ''}
       </Text>
       <Text style={[styles.status, { color: colors.foreground }]}>
         {presentTripChecklistStatus({

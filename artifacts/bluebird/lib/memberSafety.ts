@@ -22,6 +22,7 @@ import {
   PRODUCTION_AUTH_TIMEOUT_MS,
 } from './productionAuthApi';
 import { requestProductionJson } from './productionRequestTransport';
+import { presentMemberName } from './memberNamePrivacy';
 
 export const MEMBER_REPORT_PATH = '/me/member-reports';
 export const MEMBER_BLOCKS_PATH = '/me/connections/blocks';
@@ -287,15 +288,16 @@ export function presentMemberAccessClosed(): string {
   return 'This conversation is no longer available.';
 }
 
+/**
+ * A blocked member is not an accepted connection, so only initials are shown
+ * (the block may have been made from a pending request that never revealed
+ * the full name).
+ */
 export function blockedMemberDisplayName(member: {
   firstName: string | null;
   lastName: string | null;
 }): string {
-  const name = [member.firstName, member.lastName]
-    .map((part) => part?.trim() ?? '')
-    .filter((part) => part.length > 0)
-    .join(' ');
-  return name || 'Unavailable member';
+  return presentMemberName(member, { connectionAccepted: false, fallback: 'Unavailable member' });
 }
 
 export function presentBlockedMembersEmpty(): string {

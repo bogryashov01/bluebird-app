@@ -7,7 +7,9 @@ import {
   FlatList,
   Image,
   Platform,
+  ScrollView,
   useWindowDimensions,
+  type LayoutChangeEvent,
   type ViewToken,
 } from 'react-native';
 import { BluebirdLogo } from '@/components/BluebirdLogo';
@@ -17,6 +19,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from '@/context/AuthContext';
 import { useColors } from '@/hooks/useColors';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
+import { welcomeTourHeroHeight } from '@/lib/responsiveLayout';
 import {
   consumeClerkVerifiedRegistrationCompletion,
   getClerkOnboardingAfterTourDestination,
@@ -77,8 +81,19 @@ export default function WelcomeTourScreen() {
   const params = useLocalSearchParams<{ clerkFlow?: string }>();
   const clerkFlow = params.clerkFlow === '1';
   const { width, height } = useWindowDimensions();
+  const { readableColumn } = useResponsiveLayout();
   const [index, setIndex] = useState(0);
+  // Floating footer (CTA + dots) height, so slide copy can scroll clear of it.
+  const [footerHeight, setFooterHeight] = useState(120);
   const listRef = useRef<FlatList<Slide>>(null);
+  const indexRef = useRef(0);
+  indexRef.current = index;
+
+  // Keep the current slide aligned when the window width changes (resizable or
+  // foldable displays); paging offsets are multiples of the old width otherwise.
+  useEffect(() => {
+    listRef.current?.scrollToOffset({ offset: indexRef.current * width, animated: false });
+  }, [width]);
 
   useEffect(() => {
     if (
@@ -100,7 +115,11 @@ export default function WelcomeTourScreen() {
   const topPad = Platform.OS === 'web' ? 67 : insets.top;
   const bottomPad = Platform.OS === 'web' ? 34 : insets.bottom;
   const isLast = index === SLIDES.length - 1;
-  const heroHeight = Math.round(height * 0.55);
+  const heroHeight = welcomeTourHeroHeight({ width, height });
+  const onFooterLayout = (event: LayoutChangeEvent) => {
+    const next = Math.ceil(event.nativeEvent.layout.height);
+    if (next > 0 && next !== footerHeight) setFooterHeight(next);
+  };
 
   const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken[] }) => {
     const first = viewableItems[0];
@@ -152,7 +171,11 @@ export default function WelcomeTourScreen() {
                   <View style={[styles.streak, { width: width * 1.1 }]} />
                   <View style={[styles.streakSoft, { width: width * 0.9 }]} />
                 </View>
-                <View style={styles.darkContent}>
+                <ScrollView
+                  style={styles.slideScroll}
+                  contentContainerStyle={[styles.darkContent, readableColumn, { paddingBottom: footerHeight + 16 }]}
+                  showsVerticalScrollIndicator={false}
+                >
                   <Text style={styles.darkTitle}>{item.title}</Text>
                   <View style={styles.perksList}>
                     {item.perks.map((perk) => (
@@ -162,7 +185,7 @@ export default function WelcomeTourScreen() {
                       </View>
                     ))}
                   </View>
-                </View>
+                </ScrollView>
               </View>
             );
           }
@@ -177,7 +200,11 @@ export default function WelcomeTourScreen() {
                   style={[styles.logo, { top: topPad + 12 }]}
                 />
               </View>
-              <View style={styles.sheet}>
+              <ScrollView
+                style={styles.slideScroll}
+                contentContainerStyle={[styles.sheet, readableColumn, { paddingBottom: footerHeight + 16 }]}
+                showsVerticalScrollIndicator={false}
+              >
                 <Text style={[styles.sheetTitle, { color: sheetText }]}>{item.title}</Text>
                 {item.body ? (
                   <Text style={[styles.sheetBody, { color: sheetMuted }]}>{item.body}</Text>
@@ -197,7 +224,7 @@ export default function WelcomeTourScreen() {
                     ))}
                   </View>
                 ) : null}
-              </View>
+              </ScrollView>
             </View>
           );
         }}
@@ -207,13 +234,20 @@ export default function WelcomeTourScreen() {
       <TouchableOpacity
         onPress={finish}
         hitSlop={12}
+        accessibilityRole="button"
+        accessibilityLabel="Skip tour"
         style={[styles.skip, { top: topPad + 14 }]}
       >
         <Text style={styles.skipText}>Skip</Text>
       </TouchableOpacity>
 
-      <View style={[styles.footer, { paddingBottom: bottomPad + 16 }]}>
-        <TouchableOpacity style={styles.cta} onPress={next} activeOpacity={0.85}>
+      <View style={[styles.footer, { paddingBottom: bottomPad + 16 }]} onLayout={onFooterLayout}>
+        <TouchableOpacity
+          style={[styles.cta, readableColumn]}
+          onPress={next}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+        >
           <Text style={styles.ctaText}>{isLast ? 'Get Started' : 'Next'}</Text>
         </TouchableOpacity>
         <View style={styles.dots}>
@@ -259,7 +293,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(6,11,31,0.25)',
   },
   logo: { position: 'absolute', left: 24, width: 120, height: 26.75 },
-  sheet: { flex: 1, paddingHorizontal: 28, paddingTop: 28 },
+  slideScroll: { flex: 1 },
+  sheet: { paddingHorizontal: 28, paddingTop: 28 },
   sheetTitle: {
     fontSize: 28,
     lineHeight: 36,
@@ -324,7 +359,8 @@ const styles = StyleSheet.create({
   // Footer chrome
   footer: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 24 },
   cta: {
-    height: 54,
+    minHeight: 54,
+    paddingHorizontal: 20,
     borderRadius: 999,
     backgroundColor: BLUE,
     justifyContent: 'center',

@@ -20,6 +20,7 @@ import {
   formatPreviewTimestamp,
 } from '@/lib/connectionsPreview';
 import { useConnectionsPreview } from '@/lib/useConnectionsPreview';
+import { presentMemberName } from '@/lib/memberNamePrivacy';
 
 export function ConnectionsPreviewChat({ conversationId }: { conversationId: string }) {
   const colors = useColors();
@@ -28,6 +29,10 @@ export function ConnectionsPreviewChat({ conversationId }: { conversationId: str
   const [draft, setDraft] = React.useState('');
   const [nowMs] = React.useState(() => Date.now());
   const conversation = preview.conversations.find((item) => item.id === conversationId) ?? null;
+  // A removed or blocked connection reverts to initials.
+  const name = conversation
+    ? presentMemberName(conversation.member, { connectionAccepted: conversation.closedReason === null })
+    : null;
   const messages = preview.messages.filter((message) => message.conversationId === conversationId);
   const marked = React.useRef<string | null>(null);
 
@@ -50,10 +55,10 @@ export function ConnectionsPreviewChat({ conversationId }: { conversationId: str
         <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back" testID="connections-preview-back" onPress={() => router.back()} style={styles.back}>
           <Feather name="chevron-left" size={24} color={colors.primary} />
         </TouchableOpacity>
-        <MemberAvatar size={40} accessibilityLabel={conversation?.member.displayName ?? 'Member'} />
+        <MemberAvatar size={40} accessibilityLabel={name ?? 'Member'} />
         <View style={styles.headerCopy}>
           <Text style={[styles.name, { color: colors.textOnSurface }]} numberOfLines={1}>
-            {conversation?.member.displayName ?? 'Conversation'}
+            {name ?? 'Conversation'}
           </Text>
           <Text style={[styles.notice, { color: colors.mutedForegroundLight }]} testID="connections-preview-notice">
             {DEMO_CONVERSATION_NOTICE}

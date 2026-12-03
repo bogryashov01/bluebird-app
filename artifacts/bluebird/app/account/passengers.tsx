@@ -2,6 +2,7 @@ import React from 'react';
 import { ThemedTextInput } from '@/components/ThemedTextInput';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   ScrollView,
@@ -231,11 +232,22 @@ export default function PassengersScreen() {
       </ScrollView>
 
       <Modal visible={!!editing} transparent animationType="slide" onRequestClose={closeForm}>
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.modalCard, { backgroundColor: colors.surface }]}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <ScrollView
+            style={styles.modalScroll}
+            contentContainerStyle={[
+              styles.modalCard,
+              { backgroundColor: colors.surface, paddingBottom: (Platform.OS === 'web' ? 30 : Math.max(insets.bottom, 16)) + 16 },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            bounces={false}
+          >
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: colors.textOnSurface }]}>{editing?.id ? 'Edit passenger' : 'Add passenger'}</Text>
-              <TouchableOpacity onPress={closeForm} disabled={pending}><Feather name="x" size={22} color={colors.mutedForegroundLight} /></TouchableOpacity>
+              <TouchableOpacity onPress={closeForm} disabled={pending} accessibilityRole="button" accessibilityLabel="Close" hitSlop={12}><Feather name="x" size={22} color={colors.mutedForegroundLight} /></TouchableOpacity>
             </View>
             {(['firstName', 'lastName', 'phone', 'email'] as const).map((field) => (
               <View key={field} style={styles.field}>
@@ -272,8 +284,8 @@ export default function PassengersScreen() {
             <TouchableOpacity testID="save-saved-passenger" style={[styles.primaryButton, { backgroundColor: colors.primary }, pending && styles.disabled]} onPress={submit} disabled={pending}>
               {pending ? <ActivityIndicator color={colors.primaryForeground} /> : <Text style={[styles.buttonText, { color: colors.primaryForeground }]}>{editing?.id ? 'Save changes' : 'Save passenger'}</Text>}
             </TouchableOpacity>
-          </View>
-        </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -307,7 +319,8 @@ const styles = StyleSheet.create({
   errorTitle: { fontFamily: 'Inter_700Bold', fontSize: 17, marginTop: 10 },
   errorBody: { fontFamily: 'Inter_400Regular', fontSize: 13.5, lineHeight: 19, textAlign: 'center', marginTop: 6 },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
-  modalCard: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: Platform.OS === 'web' ? 30 : 32 },
+  modalScroll: { flexGrow: 0, maxHeight: '92%' },
+  modalCard: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20 },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
   modalTitle: { fontFamily: 'Inter_700Bold', fontSize: 20 },
   field: { marginBottom: 12 },

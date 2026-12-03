@@ -36,6 +36,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/context/AuthContext';
 import { MemberAvatar } from '@/components/MemberAvatar';
 import { useColors } from '@/hooks/useColors';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
+import { stickyActionBarMaxHeight } from '@/lib/responsiveLayout';
 import { confirmDialog } from '@/lib/confirmDialog';
 import {
   FRONT_QUEUE_AMBIGUOUS,
@@ -52,6 +54,7 @@ import {
   mergeLeaderQueueRelationships,
   presentFrontQueueConnection,
   presentLeaderPreviewTitle,
+  presentQueueRowName,
   presentLeaderQueuePreviewState,
   presentProductionQueueRoster,
   queueConnectionRequestFailureCopy,
@@ -115,6 +118,7 @@ import {
   type FlightView,
 } from '@/lib/productionFlights';
 import { useMemberFeatureAccess } from '@/context/MembershipEntitlementContext';
+import { presentAircraft } from '@/lib/aircraftPresentation';
 import { openMembershipPlans } from '@/components/MembershipRequiredScreen';
 import { MEMBERSHIP_REQUIRED_MESSAGE, VIEW_MEMBERSHIP_PLANS } from '@/lib/membershipEntitlement';
 
@@ -175,6 +179,7 @@ interface DirectionsTarget {
 function QueueMemberRow({
   initials,
   displayName,
+  connectionAccepted = false,
   position,
   first,
   viewer,
@@ -183,6 +188,8 @@ function QueueMemberRow({
 }: {
   initials: string;
   displayName?: string | null;
+  /** Full name only for an accepted connection (or the viewer's own row). */
+  connectionAccepted?: boolean;
   position: number;
   first: boolean;
   viewer: boolean;
@@ -191,10 +198,11 @@ function QueueMemberRow({
 }) {
   const colors = useColors();
   const highlighted = first || viewer;
-  const identity = displayName?.trim() ? displayName.trim() : null;
+  const rowName = presentQueueRowName({ initials, displayName, connectionAccepted });
+  const identity = rowName.revealed ? rowName.name : null;
   const copy = (
     <>
-      <MemberAvatar size={40} accessibilityLabel={identity ?? initials} />
+      <MemberAvatar size={40} accessibilityLabel={rowName.name} />
       <View style={styles.queueCopy}>
         <Text style={[styles.queuePosition, { color: colors.textOnSurface }]}>#{position}</Text>
         {identity ?
@@ -203,7 +211,7 @@ function QueueMemberRow({
           </Text>
         : (
           <Text style={[styles.queueFirst, { color: colors.textOnSurface }]} numberOfLines={1}>
-            {initials}
+            {rowName.name}
           </Text>
         )}
         {first ?
@@ -234,7 +242,7 @@ function QueueMemberRow({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={identity ? `First in line, ${identity}` : `First in line, ${initials}`}
+      accessibilityLabel={`First in line, ${rowName.name}`}
       testID="flight-queue-first"
       onPress={onPress}
       style={rowStyle}>
@@ -272,7 +280,9 @@ export default function FlightDetailScreen() {
     });
   }, [pathname]);
   const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const { readableColumn } = useResponsiveLayout();
+  const ctaBarMaxHeight = stickyActionBarMaxHeight({ width: windowWidth, height: windowHeight });
   // Keep the aircraft image present without pushing the key flight details below the fold.
   const heroHeight = Math.round(Math.min(240, Math.max(150, windowHeight * 0.23)));
   const { user, updateUser, authMode, clerkUserId, demoMode } = useAuth();
@@ -761,7 +771,9 @@ export default function FlightDetailScreen() {
   // f is guaranteed non-null below this point
   const f = flight;
   const imagePresentation = getFlightImagePresentation(f);
-  const aircraftName = f.aircraftTypeName?.trim() || f.aircraftType?.trim() || null;
+  // Customer-facing name and code (see lib/aircraftPresentation); `f` keeps the API values.
+  const aircraftDisplay = presentAircraft(f);
+  const aircraftName = aircraftDisplay.name;
   const imgSource = imagePresentation === 'provided' && failedImageUrl !== f.imageUrl ? { uri: f.imageUrl! } : null;
   const readOnlyProduction = f.source === 'production';
 
@@ -832,7 +844,7 @@ export default function FlightDetailScreen() {
         {
           label: 'Aircraft',
           value: aircraftName,
-          detail: f.aircraftTypeCode?.trim() || undefined,
+          detail: aircraftDisplay.code ?? undefined,
           testID: 'flight-info-aircraft',
           detailTestID: 'flight-info-aircraft-code',
           valueTestID: 'flight-info-aircraft-type',
@@ -1060,6 +1072,8 @@ export default function FlightDetailScreen() {
     firstName: frontPreview === 'production' ? (leaderPreviewName?.firstName ?? null) : null,
     lastName: frontPreview === 'production' ? (leaderPreviewName?.lastName ?? null) : null,
     initials: previewInitials,
+    // Full name only once queue-status reports this connection as accepted.
+    connectionAccepted: frontPreview === 'production' && leaderConnection.kind === 'accepted',
   });
   const loadLeaderPreviewName = (reference: string | null) => {
     setLeaderPreviewName(null);
@@ -1532,7 +1546,10 @@ export default function FlightDetailScreen() {
       <ScrollView
         style={{ flex: 1, backgroundColor: colors.offWhite }}
         contentContainerStyle={{
-          paddingBottom: botPad + 128,
+          // The sticky action bar sits below this scroll view (not over it)
+          // and already clears the home indicator, so only breathing room is
+          // needed here unless the bar is hidden.
+          paddingBottom: directionsTarget ? botPad + 24 : 24,
         }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
@@ -1753,6 +1770,7 @@ export default function FlightDetailScreen() {
                       key={`${member.position}-${member.initials}`}
                       initials={member.initials}
                       displayName={first ? member.displayName : null}
+                      connectionAccepted={member.isViewer || (first && leaderConnection.kind === 'accepted')}
                       position={member.position}
                       first={first}
                       viewer={member.isViewer}
@@ -2074,6 +2092,14 @@ export default function FlightDetailScreen() {
       {/* ── Bottom sticky CTA ── */}
       {!directionsTarget && (
         <View style={[styles.ctaBar, { backgroundColor: colors.offWhite, borderTopColor: colors.separator, paddingBottom: botPad + 12 }]}>
+          {/* Scrolls only when large text makes the actions taller than the cap. */}
+          <ScrollView
+            testID="flight-detail-cta-scroll"
+            style={[styles.ctaScroll, { maxHeight: ctaBarMaxHeight }]}
+            contentContainerStyle={[styles.ctaContent, readableColumn]}
+            bounces={false}
+            keyboardShouldPersistTaps="handled"
+          >
           {lineSkipApplied ? (
             <Text testID="flight-detail-line-skipped" style={[styles.conciergeLinkText, { color: colors.textOnSurface, marginBottom: 8 }]}>
               {QUEUE_LINE_SKIPPED}
@@ -2095,6 +2121,7 @@ export default function FlightDetailScreen() {
               <Text style={[styles.conciergeLinkText, { color: colors.mutedForegroundLight }]}>Ask AI Concierge</Text>
             </TouchableOpacity>
           )}
+          </ScrollView>
         </View>
       )}
     </View>
@@ -2340,8 +2367,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 12,
     borderTopWidth: 1,
-    gap: 10,
   },
+  ctaScroll: { flexGrow: 0 },
+  ctaContent: { gap: 10 },
   statusLoadingRow: { alignItems: 'center', paddingVertical: 16 },
 
   // waiting state

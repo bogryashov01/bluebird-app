@@ -10,13 +10,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useColors } from '@/hooks/useColors';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import {
   getGetQueueStatusQueryKey, getListFlightsQueryKey, getListTripsQueryKey,
   useListFlights, useGetQueueStatus, useListTrips,
   type QueueEntry, type Trip,
 } from '@workspace/api-client-react';
 import { useAuth } from '@/context/AuthContext';
-import { isAiConciergeIntegrationEnabled } from '@/lib/aiConcierge';
+import { useConciergeAccess } from '@/hooks/useConciergeAccess';
 import { isLegacyMemberQueryEnabled, shouldUseLocalFlightReadMode } from '@/lib/clerkAuthSession';
 import {
   discoverResultCountLabel,
@@ -44,6 +45,7 @@ import {
   type FlightView,
 } from '@/lib/productionFlights';
 import { fetchFullAppDemoFlights } from '@/lib/fullAppDemoLiveReads';
+import { presentAircraft, presentAircraftLabel } from '@/lib/aircraftPresentation';
 const AIRCRAFT_IMAGES: { match: RegExp; source: any }[] = [
   { match: /gulfstream|g280|challenger|falcon/i, source: require('@/assets/images/aircraft-heavy.jpg') },
   { match: /king air|pilatus|pc-12|turboprop/i, source: require('@/assets/images/aircraft-turboprop.jpg') },
@@ -167,11 +169,13 @@ const DiscoverHeader = React.memo(function DiscoverHeader({
       ? { uri: featured.imageUrl }
       : null
     : null;
-  const featuredAircraft = featured?.aircraftTypeName?.trim() || featured?.aircraftType?.trim() || null;
+  // Customer-facing name and code (see lib/aircraftPresentation); raw fields stay on `featured`.
+  const featuredAircraftDisplay = presentAircraft(featured);
+  const featuredAircraft = featuredAircraftDisplay.name;
   const featuredPriceLabel = featured ? featuredPrice(featured) : null;
   const featuredDetails = [
     featuredAircraft,
-    featured?.aircraftTypeCode?.trim() || null,
+    featuredAircraftDisplay.code,
     featuredPriceLabel,
   ].filter((value, index, values): value is string => !!value && values.indexOf(value) === index);
 
@@ -416,8 +420,11 @@ const DiscoverHeader = React.memo(function DiscoverHeader({
 
 export default function DiscoverScreen() {
   const colors = useColors();
+  const { readableColumn } = useResponsiveLayout();
   const insets = useSafeAreaInsets();
   const { user, isLoading: authLoading, authMode, demoMode } = useAuth();
+  // Shown only where the Concierge is usable: demo, or an active member with the integration on.
+  const { entryVisible: conciergeEntryVisible } = useConciergeAccess();
   const [search, setSearch] = useState('');
   const [view, setView] = useState<'list' | 'map'>('list');
   const [mapGestureActive, setMapGestureActive] = useState(false);
@@ -576,7 +583,7 @@ export default function DiscoverScreen() {
           {airportLabel(item.fromAirport, item.fromCity)} <Text style={{ color: colors.paleBlue }}>→</Text> {airportLabel(item.toAirport, item.toCity)}
         </Text>
         <Text style={[styles.cardMeta, { color: colors.mutedForeground, fontFamily: 'Inter_400Regular' }]} numberOfLines={1}>
-          {[item.aircraftType, formatDateTime(item)].filter(Boolean).join(' · ')}
+          {[presentAircraftLabel(item.aircraftType), formatDateTime(item)].filter(Boolean).join(' · ')}
         </Text>
         {item.source === 'local' && (
           <Text
@@ -623,7 +630,7 @@ export default function DiscoverScreen() {
           keyExtractor={(item) => item.id}
           renderItem={renderCard}
           style={{ backgroundColor: colors.background }}
-          contentContainerStyle={{ paddingBottom: 120 }}
+          contentContainerStyle={[readableColumn, { paddingBottom: 120 }]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="none"
@@ -641,7 +648,7 @@ export default function DiscoverScreen() {
               colors={colors}
               topPad={topPad}
               demoMode={demoMode}
-              showConcierge={demoMode || isAiConciergeIntegrationEnabled()}
+              showConcierge={conciergeEntryVisible}
               greetingText={greetingText}
               userName={user?.name?.trim().split(/\s+/)[0] || undefined}
               resultCount={visibleFlights.length}

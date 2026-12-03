@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { View, StyleSheet, Animated, Platform, TouchableOpacity, Text } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
@@ -35,6 +36,7 @@ export default function SplashScreen() {
   return (
     // backgroundMid is brand navy in BOTH modes — the splash is intentionally dark-branded.
     <View style={[styles.container, { backgroundColor: colors.backgroundMid, paddingTop: topPad, paddingBottom: bottomPad }]}>
+      <StatusBar style="light" />
       <View style={styles.content}>
         <Animated.View style={{ opacity: logoOpacity, transform: [{ scale: logoScale }] }}>
           <BluebirdLogo variant="full" size="large" style={styles.logo} />
@@ -97,7 +99,7 @@ const styles = StyleSheet.create({
   },
   ctaButton: {
     marginTop: 24,
-    height: 52,
+    minHeight: 52,
     borderRadius: 999,
     paddingHorizontal: 32,
     flexDirection: 'row',

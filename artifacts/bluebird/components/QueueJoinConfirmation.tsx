@@ -24,6 +24,7 @@ import {
   type QueueJoinSuccessModel,
 } from '@/lib/joinFlightPresentation';
 import { logJoinNav } from '@/lib/joinNavDiagnostics';
+import { presentAircraftLabel } from '@/lib/aircraftPresentation';
 
 export function QueueJoinConfirmation({
   flight,
@@ -90,7 +91,7 @@ export function QueueJoinConfirmation({
           )}
           {!!cities && <Text style={[styles.meta, { color: colors.mutedForegroundLight }]}>{cities}</Text>}
           {!!when && <Text style={[styles.meta, { color: colors.mutedForegroundLight }]}>{when}</Text>}
-          {!!flight.aircraft && <Text style={[styles.meta, { color: colors.mutedForegroundLight }]}>{flight.aircraft}</Text>}
+          {!!presentAircraftLabel(flight.aircraft) && <Text style={[styles.meta, { color: colors.mutedForegroundLight }]}>{presentAircraftLabel(flight.aircraft)}</Text>}
           <Text testID="join-flight-queue-window" style={[styles.meta, { color: colors.textOnSurface }]}>
             {queueWindow.label}
           </Text>

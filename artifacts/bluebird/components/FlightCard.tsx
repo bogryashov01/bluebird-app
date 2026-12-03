@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useColors } from '@/hooks/useColors';
+import { presentAircraftLabel } from '@/lib/aircraftPresentation';
 
 export interface FlightData {
   id: string;
@@ -103,7 +104,7 @@ export default function FlightCard({ flight, onPress }: FlightCardProps) {
       {/* Bottom row */}
       <View style={styles.bottomRow}>
         <Text style={[styles.aircraftType, { color: colors.mutedForeground, fontFamily: 'Inter_400Regular' }]}>
-          {flight.aircraftType}
+          {presentAircraftLabel(flight.aircraftType)}
         </Text>
         <View style={[styles.statusBadge, { backgroundColor: sColor + '20' }]}>
           <View style={[styles.statusDot, { backgroundColor: sColor }]} />

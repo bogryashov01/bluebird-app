@@ -1,25 +1,48 @@
-import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Platform, ScrollView, Linking } from 'react-native';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { useColors } from '@/hooks/useColors';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { CLERK_AUTH_CONFIGURATION } from '@/lib/clerkAuthConfig';
 import { BluebirdLogo } from '@/components/BluebirdLogo';
+import {
+  EXTERNAL_RESOURCE_OPEN_ERROR,
+  openVerifiedSupportResource,
+  verifiedSupportResource,
+  type SupportResourceId,
+} from '@/lib/supportResources';
 
 export default function WelcomeScreen() {
   const insets = useSafeAreaInsets();
   const colors = useColors();
+  const { readableColumn } = useResponsiveLayout();
 
   const topPad = Platform.OS === 'web' ? 67 : insets.top;
   const bottomPad = Platform.OS === 'web' ? 34 : insets.bottom;
-  const isDark = colors.scheme === 'dark';
+  const [legalOpenError, setLegalOpenError] = useState(false);
+  const openingLegal = useRef(false);
+
+  // Same verified bluebirdjets.com destinations and opener as Support → Legal.
+  const openLegal = async (id: Extract<SupportResourceId, 'terms' | 'privacy'>) => {
+    if (openingLegal.current) return;
+    openingLegal.current = true;
+    setLegalOpenError(false);
+    const result = await openVerifiedSupportResource(verifiedSupportResource(id), (url) => Linking.openURL(url));
+    openingLegal.current = false;
+    if (result === 'unavailable') setLegalOpenError(true);
+  };
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.backgroundMid, paddingTop: topPad, paddingBottom: bottomPad + 16 }]}>
-      <StatusBar style={isDark ? 'light' : 'dark'} />
-
+    <View style={[styles.container, { backgroundColor: colors.backgroundMid, paddingTop: topPad }]}>
+      <StatusBar style="light" />
+      {/* Scrolls only when Dynamic Type or a short window needs it. */}
+      <ScrollView
+        contentContainerStyle={[styles.scrollContent, readableColumn, { paddingBottom: bottomPad + 16 }]}
+        showsVerticalScrollIndicator={false}
+      >
       <View style={styles.content}>
         <View style={[styles.logoCircle, { backgroundColor: colors.primary + '1A' }]}>
           <BluebirdLogo variant="symbol" size="medium" style={styles.logoMark} />
@@ -47,16 +70,41 @@ export default function WelcomeScreen() {
 
       <Text style={[styles.footerText, { color: colors.mutedOnBrand }]}>
         By continuing you agree to Bluebird's{' '}
-        <Text style={[styles.footerLink, { color: colors.primary }]}>Terms of Service</Text> and{' '}
-        <Text style={[styles.footerLink, { color: colors.primary }]}>Privacy Policy</Text>.
+        <Text
+          accessibilityRole="link"
+          onPress={() => { void openLegal('terms'); }}
+          style={[styles.footerLink, { color: colors.primary }]}
+          testID="welcome-terms-link"
+        >
+          Terms of Service
+        </Text> and{' '}
+        <Text
+          accessibilityRole="link"
+          onPress={() => { void openLegal('privacy'); }}
+          style={[styles.footerLink, { color: colors.primary }]}
+          testID="welcome-privacy-link"
+        >
+          Privacy Policy
+        </Text>.
       </Text>
+      {legalOpenError ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[styles.footerError, { color: colors.destructive }]}
+          testID="welcome-legal-open-error"
+        >
+          {EXTERNAL_RESOURCE_OPEN_ERROR}
+        </Text>
+      ) : null}
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, paddingHorizontal: 24 },
-  content: { flex: 1, justifyContent: 'center', alignItems: 'stretch' },
+  scrollContent: { flexGrow: 1 },
+  content: { flexGrow: 1, justifyContent: 'center', alignItems: 'stretch', paddingVertical: 24 },
   logoCircle: {
     width: 68, height: 68, borderRadius: 34,
     justifyContent: 'center', alignItems: 'center', alignSelf: 'center',
@@ -72,7 +120,7 @@ const styles = StyleSheet.create({
     textAlign: 'center', marginTop: 6, marginBottom: 32, lineHeight: 22,
   },
   pill: {
-    height: 52, borderRadius: 999,
+    minHeight: 52, borderRadius: 999, paddingHorizontal: 20,
     justifyContent: 'center', alignItems: 'center',
   },
   pillInner: { flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -82,4 +130,8 @@ const styles = StyleSheet.create({
     textAlign: 'center', lineHeight: 18, paddingHorizontal: 12,
   },
   footerLink: { fontFamily: 'Inter_500Medium' },
+  footerError: {
+    fontSize: 12, fontFamily: 'Inter_400Regular',
+    textAlign: 'center', lineHeight: 18, marginTop: 6,
+  },
 });

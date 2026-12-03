@@ -6,6 +6,7 @@ import { useColors } from '@/hooks/useColors';
 import { SettingsGroup } from '@/components/SettingsGroup';
 import { getFullAppDemoMembership, getFullAppDemoProfile } from '@/lib/fullAppDemo';
 import { useFullAppDemoQueue } from '@/lib/fullAppDemoQueue';
+import { presentAircraft } from '@/lib/aircraftPresentation';
 
 export function FullAppDemoMembershipView() {
   const colors = useColors();
@@ -157,7 +158,7 @@ export function FullAppDemoMyQueueView() {
           {entries.map(({ flightId, flight }) => {
             const route = `${flight.fromAirport || flight.fromCity || '—'} → ${flight.toAirport || flight.toCity || '—'}`;
             const detail = [
-              flight.aircraftTypeName || flight.aircraftType || flight.aircraftTypeCode,
+              presentAircraft(flight).name || presentAircraft(flight).code,
               formatDemoFlightDate(flight.departureDate, flight.departureTime, flight.departureTimeZone),
             ].filter(Boolean).join(' · ');
             return (

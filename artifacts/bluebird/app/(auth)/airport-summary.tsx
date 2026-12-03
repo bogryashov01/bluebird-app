@@ -57,7 +57,7 @@ export default function AirportSummaryScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.backgroundMid }]}>
-      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <StatusBar style="light" />
 
       {/* Header bar */}
       <View style={[styles.headerBar, { paddingTop: topPad + 8 }]}>
@@ -247,11 +247,11 @@ const styles = StyleSheet.create({
   destMeta: { fontSize: 11, fontFamily: 'Inter_400Regular', marginTop: 3 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
   emptyText: { fontSize: 14, fontFamily: 'Inter_400Regular' },
-  retryBtn: { borderRadius: 999, paddingHorizontal: 22, height: 42, justifyContent: 'center', marginTop: 4 },
+  retryBtn: { borderRadius: 999, paddingHorizontal: 22, minHeight: 44, justifyContent: 'center', marginTop: 4 },
   retryText: { fontSize: 14, fontFamily: 'Inter_600SemiBold' },
   footer: { paddingHorizontal: 24, paddingTop: 14, borderTopWidth: 1 },
   ctaBtn: {
-    height: 54, borderRadius: 999, justifyContent: 'center', alignItems: 'center',
+    minHeight: 54, borderRadius: 999, justifyContent: 'center', alignItems: 'center',
   },
   ctaText: { fontSize: 16, fontFamily: 'Inter_600SemiBold' },
 });

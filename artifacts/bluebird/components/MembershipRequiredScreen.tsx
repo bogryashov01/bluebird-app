@@ -22,6 +22,7 @@ export function MembershipRequiredScreen({
   icon = 'lock',
   testID = 'membership-required-screen',
   showExit = true,
+  belowHeader = false,
 }: {
   heading?: string;
   description?: string;
@@ -29,13 +30,16 @@ export function MembershipRequiredScreen({
   testID?: string;
   /** Tab screens have the tab bar; pushed routes need a way out. */
   showExit?: boolean;
+  /** Rendered under a stack header that already covers the top safe area. */
+  belowHeader?: boolean;
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const topInset = belowHeader ? 0 : Platform.OS === 'web' ? 54 : insets.top;
   return (
     <View
       testID={testID}
-      style={[styles.root, { backgroundColor: colors.offWhite, paddingTop: (Platform.OS === 'web' ? 54 : insets.top) + 24 }]}
+      style={[styles.root, { backgroundColor: colors.offWhite, paddingTop: topInset + 24 }]}
     >
       <LinearGradient
         colors={[colors.backgroundMid, colors.primary]}
@@ -83,9 +87,11 @@ export function MemberFeatureGate({
   icon,
   testID,
   showExit,
+  belowHeader,
 }: {
   children: React.ReactNode;
   showExit?: boolean;
+  belowHeader?: boolean;
   heading?: string;
   description?: string;
   icon?: React.ComponentProps<typeof Feather>['name'];
@@ -115,7 +121,16 @@ export function MemberFeatureGate({
       </View>
     );
   }
-  return <MembershipRequiredScreen heading={heading} description={description} icon={icon} testID={testID} showExit={showExit} />;
+  return (
+    <MembershipRequiredScreen
+      heading={heading}
+      description={description}
+      icon={icon}
+      testID={testID}
+      showExit={showExit}
+      belowHeader={belowHeader}
+    />
+  );
 }
 
 const styles = StyleSheet.create({

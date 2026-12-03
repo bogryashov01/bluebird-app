@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth as useClerkAuth } from '@clerk/expo';
 import { useColors } from '@/hooks/useColors';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { getClerkAuthErrorMessage, performClerkSignOut } from '@/lib/clerkAuthConfig';
 import { useQueryClient } from '@tanstack/react-query';
 import { ClerkAccountLoading } from '@/components/ClerkAccountLoading';
@@ -22,6 +23,7 @@ import { useJoinNavDecision } from '@/lib/joinNavDiagnostics';
 export function ClerkSignedInScreen() {
   const insets = useSafeAreaInsets();
   const colors = useColors();
+  const { readableColumn } = useResponsiveLayout();
   const { isLoaded, isSignedIn, signOut } = useClerkAuth();
   const providerMounted = useClerkProviderMounted();
   const { clerkMemberResolution } = useBluebirdAuth();
@@ -94,8 +96,8 @@ export function ClerkSignedInScreen() {
         { backgroundColor: colors.backgroundMid, paddingTop: topPad, paddingBottom: bottomPad },
       ]}
     >
-      <StatusBar style={colors.scheme === 'dark' ? 'light' : 'dark'} />
-      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: 12 }]} showsVerticalScrollIndicator={false}>
+      <StatusBar style="light" />
+      <ScrollView contentContainerStyle={[styles.content, readableColumn, { paddingBottom: 12 }]} showsVerticalScrollIndicator={false}>
         <Text style={[styles.eyebrow, { color: colors.paleBlue }]}>BLUEBIRD ACCOUNT</Text>
         <Text style={[styles.title, { color: colors.textOnBrand }]}>
           We couldn’t finish setting up your account

@@ -13,7 +13,9 @@ import { useAuth } from '@/context/AuthContext';
 import { DemoConciergeChat } from '@/components/DemoConciergeChat';
 import { ProductionAiConciergeChat } from '@/components/ProductionAiConciergeChat';
 import { ProductionAuthenticatedUnavailableNotice } from '@/components/ProductionAuthenticatedUnavailableNotice';
-import { isAiConciergeIntegrationEnabled } from '@/lib/aiConcierge';
+import { MemberFeatureGate } from '@/components/MembershipRequiredScreen';
+import { useConciergeAccess } from '@/hooks/useConciergeAccess';
+import { router } from 'expo-router';
 import { useConciergeChat, useGetConciergeHistory, useRequestConciergeCallback } from '@workspace/api-client-react';
 import * as Haptics from 'expo-haptics';
 
@@ -289,26 +291,49 @@ function ConciergeContent() {
 }
 
 export default function ConciergeScreen() {
-  const { authMode, demoMode } = useAuth();
+  const { access } = useConciergeAccess();
   // Preserve scripted demo chat for the full-app demo only. Production Clerk
-  // uses the Main API when the dedicated flag is enabled; otherwise it stays
+  // uses the Main API when the dedicated flag is enabled, and only for an
+  // active member (shared Membership Entitlement context). Otherwise it stays
   // unavailable and never presents demo replies as a live service.
-  if (demoMode) {
-    return <DemoConciergeChat />;
+  switch (access) {
+    case 'demo':
+      return <DemoConciergeChat />;
+    case 'legacy':
+      return <ConciergeContent />;
+    case 'disabled':
+      return (
+        <ProductionAuthenticatedUnavailableNotice
+          title="AI Concierge unavailable"
+          description="AI Concierge is not connected to your signed-in Bluebird account yet. No demo replies are shown."
+          testID="clerk-concierge-unavailable"
+        />
+      );
+    case 'signed-out':
+      return (
+        <ProductionAuthenticatedUnavailableNotice
+          title="Sign in to use AI Concierge"
+          description="AI Concierge is available to signed-in Bluebird members."
+          testID="concierge-signed-out"
+          actionLabel="Sign In"
+          onAction={() => router.replace('/(auth)/welcome')}
+        />
+      );
+    default:
+      // loading, membership_required, membership_error and chat. The gate
+      // mounts the chat (and its requests) only for an active membership.
+      return (
+        <MemberFeatureGate
+          heading="AI Concierge is for members"
+          description="An active Bluebird membership is required to use AI Concierge."
+          icon="message-circle"
+          testID="concierge-membership-required"
+          belowHeader
+        >
+          <ProductionAiConciergeChat />
+        </MemberFeatureGate>
+      );
   }
-  if (authMode === 'clerk') {
-    if (isAiConciergeIntegrationEnabled()) {
-      return <ProductionAiConciergeChat />;
-    }
-    return (
-      <ProductionAuthenticatedUnavailableNotice
-        title="AI Concierge unavailable"
-        description="AI Concierge is not connected to your signed-in Bluebird account yet. No demo replies are shown."
-        testID="clerk-concierge-unavailable"
-      />
-    );
-  }
-  return <ConciergeContent />;
 }
 
 const styles = StyleSheet.create({
@@ -348,7 +373,7 @@ const styles = StyleSheet.create({
   callbackStatus: { fontSize: 12, lineHeight: 17, fontFamily: 'Inter_400Regular' },
   inputBar: { flexDirection: 'row', gap: 10, paddingHorizontal: 12, paddingTop: 12, borderTopWidth: 1 },
   inputField: {
-    flex: 1, height: 44, borderRadius: 22,
+    flex: 1, minHeight: 44, borderRadius: 22,
     paddingHorizontal: 16, fontSize: 14,
   },
   sendBtn: { width: 44, height: 44, borderRadius: 22, justifyContent: 'center', alignItems: 'center' },

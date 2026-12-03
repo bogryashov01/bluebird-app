@@ -6,8 +6,9 @@ import {
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { useAuth } from '@/context/AuthContext';
-import { isAiConciergeIntegrationEnabled } from '@/lib/aiConcierge';
+import { useConciergeAccess } from '@/hooks/useConciergeAccess';
 import { isLegacyMemberQueryEnabled } from '@/lib/clerkAuthSession';
 import { useGetMembership, useListNotifications } from '@workspace/api-client-react';
 import type { Notification } from '@workspace/api-client-react';
@@ -109,7 +110,9 @@ type ClerkProfileLoadState =
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const colors = useColors();
+  const { readableColumn } = useResponsiveLayout();
   const { user, signOut, authMode, clerkMemberResolution, demoMode } = useAuth();
+  const { entryVisible: conciergeEntryVisible } = useConciergeAccess();
   const { preference } = useTheme();
   const clerkSession = useClerkAuthSnapshot();
   const memberAccess = useMemberFeatureAccess();
@@ -424,6 +427,7 @@ export default function ProfileScreen() {
           style={{ backgroundColor: colors.offWhite }}
           contentContainerStyle={[
             styles.scroll,
+            readableColumn,
             { paddingTop: topPad + 16, paddingBottom: bottomPad + 100 },
           ]}
           showsVerticalScrollIndicator={false}
@@ -539,9 +543,8 @@ export default function ProfileScreen() {
           <SettingsGroup
             title="Support"
             rows={[
-              ...(isAiConciergeIntegrationEnabled() ? [{
+              ...(conciergeEntryVisible ? [{
                 label: 'AI Concierge',
-                hint: 'Not available yet',
                 onPress: () => router.push('/concierge'),
               }] : []),
               { label: 'Help Center', onPress: () => router.push('/support/help-center' as any) },
@@ -605,6 +608,7 @@ export default function ProfileScreen() {
         style={{ backgroundColor: colors.offWhite }}
         contentContainerStyle={[
           styles.scroll,
+          readableColumn,
           { paddingTop: topPad + 16, paddingBottom: bottomPad + 100 },
         ]}
         showsVerticalScrollIndicator={false}

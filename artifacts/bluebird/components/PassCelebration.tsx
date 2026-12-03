@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, Dimensions, Platform, Pressable } from 'react-native';
+import { View, Text, StyleSheet, Platform, Pressable, useWindowDimensions } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import Animated, {
   useSharedValue, useAnimatedStyle, withTiming, withDelay, withSpring,
   withSequence, Easing, runOnJS, interpolate,
@@ -8,7 +9,6 @@ import { useColors } from '@/hooks/useColors';
 import * as Haptics from 'expo-haptics';
 import { BluebirdLogo } from '@/components/BluebirdLogo';
 
-const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 const IS_WEB = Platform.OS === 'web';
 const PARTICLE_COUNT = IS_WEB ? 14 : 22;
 
@@ -94,6 +94,8 @@ export function PassCelebration({
   subtitle = PASS_CELEBRATION_SUBTITLE,
 }: Props) {
   const colors = useColors();
+  // Live window size: the window can be resized while this is showing.
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [finished, setFinished] = useState(false);
 
   const birdScale = useSharedValue(0.3);
@@ -107,7 +109,7 @@ export function PassCelebration({
   const particles = useMemo<ParticleSpec[]>(() =>
     Array.from({ length: PARTICLE_COUNT }, (_, i) => {
       const angle = (i / PARTICLE_COUNT) * Math.PI * 2 + rand(i) * 0.8;
-      const dist = 90 + rand(i + 50) * (SCREEN_W * 0.42);
+      const dist = 90 + rand(i + 50) * (windowWidth * 0.42);
       return {
         key: i,
         x: Math.cos(angle) * dist,
@@ -119,7 +121,7 @@ export function PassCelebration({
         shape: rand(i + 600) > 0.45 ? 'bar' : 'dot',
         colorIndex: i,
       };
-    }), []);
+    }), [windowWidth]);
 
   const particlePalette = [colors.primary, colors.paleBlue, colors.paleBlueFaint, colors.textOnBrand];
 
@@ -181,9 +183,11 @@ export function PassCelebration({
 
   return (
     <Animated.View testID="pass-celebration" style={[StyleSheet.absoluteFill, styles.overlay, { backgroundColor: colors.backgroundMid }, overlayStyle]}>
+      {/* Brand-navy overlay in both themes: keep status bar content light. */}
+      <StatusBar style="light" />
       <Pressable style={StyleSheet.absoluteFill} onPress={skip} accessibilityLabel="Skip celebration" />
       {/* Particle origin: center, slightly above middle */}
-      <View pointerEvents="none" style={styles.particleOrigin}>
+      <View pointerEvents="none" style={[styles.particleOrigin, { top: windowHeight * 0.42, left: windowWidth / 2 }]}>
         {particles.map((p) => (
           <Particle key={p.key} spec={p} colors={particlePalette} />
         ))}
@@ -209,11 +213,7 @@ export function PassCelebration({
 
 const styles = StyleSheet.create({
   overlay: { zIndex: 50, alignItems: 'center', justifyContent: 'center' },
-  particleOrigin: {
-    position: 'absolute',
-    top: SCREEN_H * 0.42,
-    left: SCREEN_W / 2,
-  },
+  particleOrigin: { position: 'absolute' },
   particle: { position: 'absolute' },
   center: { alignItems: 'center', paddingHorizontal: 36, gap: 28 },
   birdWrap: { width: 140, height: 140, alignItems: 'center', justifyContent: 'center' },

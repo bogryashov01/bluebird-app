@@ -244,6 +244,6 @@ const styles = StyleSheet.create({
   demoNote: { fontFamily: 'Inter_400Regular', fontSize: 12, textAlign: 'center', marginTop: 2 },
   footer: { paddingHorizontal: 22, paddingTop: 12 },
   // Apple Pay branding intentionally keeps platform black/white + its own geometry.
-  applePayBtn: { borderRadius: 14, height: 54, justifyContent: 'center', alignItems: 'center' },
+  applePayBtn: { borderRadius: 14, minHeight: 54, justifyContent: 'center', alignItems: 'center' },
   applePayText: { fontFamily: 'Inter_600SemiBold', fontSize: 16 },
 });

@@ -13,6 +13,7 @@ import {
   type QueueJoinSuccessModel,
 } from '@/lib/joinFlightPresentation';
 import { demoPetConfirmation, type DemoJoinEntry } from '@/lib/demoJoinFlow';
+import { presentAircraftLabel } from '@/lib/aircraftPresentation';
 
 export type DemoJoinStageName = 'joined' | 'status' | 'winner' | 'confirmed';
 
@@ -193,7 +194,7 @@ function flightDetails(entry: DemoJoinEntry): string {
   return [
     [entry.fromCity, entry.toCity].filter(Boolean).join(' → '),
     [formatJoinFlightDate(entry.departureDate), formatJoinFlightTime(entry.departureTime)].filter(Boolean).join(' · '),
-    entry.aircraft,
+    presentAircraftLabel(entry.aircraft),
   ].filter(Boolean).join('\n');
 }
 

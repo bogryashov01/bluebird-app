@@ -29,6 +29,7 @@ import {
   type FlightMapEdgePadding,
 } from '@/lib/flightMapCamera';
 import type { AirportRecord, FlightView } from '@/lib/productionFlights';
+import { presentAircraftLabel } from '@/lib/aircraftPresentation';
 
 const SHOW_ROUTE_ENDPOINT_DIAGNOSTICS =
   typeof __DEV__ !== 'undefined' &&
@@ -427,7 +428,7 @@ export default function FlightMap({ flights, airports, onMapGestureActive }: Pro
                   eventHandlers={{ click: () => goTo(flight.id) }}
                 >
                   <Tooltip direction="top" offset={[0, -8]}>
-                    {flight.fromAirport ?? '—'} → {flight.toAirport ?? '—'} · {flight.aircraftType ?? ''}
+                    {flight.fromAirport ?? '—'} → {flight.toAirport ?? '—'} · {presentAircraftLabel(flight.aircraftType)}
                   </Tooltip>
                 </Marker>
               </React.Fragment>

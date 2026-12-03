@@ -30,6 +30,7 @@ import {
 } from '@/lib/connectionsPreview';
 import { finishShareSheet, pickDeviceContact, type SelectedContact } from '@/lib/connectContacts';
 import { useConnectionsPreview } from '@/lib/useConnectionsPreview';
+import { presentMemberName } from '@/lib/memberNamePrivacy';
 
 export function ConnectionsHome({ showBack = false }: { showBack?: boolean }) {
   const colors = useColors();
@@ -178,18 +179,21 @@ export function ConnectionsHome({ showBack = false }: { showBack?: boolean }) {
           {pane === 'chats' ? (
             preview.conversations.length === 0 ? (
               <Empty title="No conversations yet" body="Accepted demo connections can be messaged from Connections." testID="connections-preview-empty" colors={colors} />
-            ) : preview.conversations.map((conversation) => (
+            ) : preview.conversations.map((conversation) => {
+              // A removed or blocked connection reverts to initials.
+              const name = presentMemberName(conversation.member, { connectionAccepted: conversation.closedReason === null });
+              return (
               <TouchableOpacity
                 key={conversation.id}
                 accessibilityRole="button"
-                accessibilityLabel={`Open conversation with ${conversation.member.displayName}`}
+                accessibilityLabel={`Open conversation with ${name}`}
                 testID={`connections-conversation-${conversation.id}`}
                 onPress={() => router.push({ pathname: '/connections-preview/chat/[id]', params: { id: conversation.id } })}
                 style={[styles.row, { borderBottomColor: colors.border }]}
               >
-                <Avatar name={conversation.member.displayName} colors={colors} />
+                <Avatar name={name} colors={colors} />
                 <View style={styles.rowCopy}>
-                  <Text style={[styles.name, { color: colors.textOnSurface }]}>{conversation.member.displayName}</Text>
+                  <Text style={[styles.name, { color: colors.textOnSurface }]}>{name}</Text>
                   <Text numberOfLines={1} style={[styles.meta, { color: colors.mutedForegroundLight }]}>{conversation.preview}</Text>
                 </View>
                 <View style={styles.rowEnd}>
@@ -204,7 +208,8 @@ export function ConnectionsHome({ showBack = false }: { showBack?: boolean }) {
                 </View>
                 <Feather name="chevron-right" size={18} color={colors.mutedForegroundLight} />
               </TouchableOpacity>
-            ))
+              );
+            })
           ) : (
             <>
               <TouchableOpacity accessibilityRole="button" testID="connections-find-members" onPress={() => { setFinding(true); setNowMs(Date.now()); }} style={[styles.entry, { backgroundColor: colors.surface }]}>
@@ -250,7 +255,7 @@ export function ConnectionsHome({ showBack = false }: { showBack?: boolean }) {
                 <Text style={[styles.meta, { color: colors.mutedForegroundLight }]} testID="connections-incoming-empty">No incoming requests.</Text>
               ) : preview.requests.incoming.map((request) => (
                 <View key={request.id} style={[styles.card, { backgroundColor: colors.surface }]} testID={`connections-incoming-${request.id}`}>
-                  <Text style={[styles.name, { color: colors.textOnSurface }]}>{request.member.displayName}</Text>
+                  <Text style={[styles.name, { color: colors.textOnSurface }]}>{presentMemberName(request.member, { connectionAccepted: false })}</Text>
                   <Text style={[styles.meta, { color: colors.primary }]}>Demo profile</Text>
                   <View style={styles.actions}>
                     <TouchableOpacity accessibilityRole="button" testID={`connections-accept-${request.id}`} onPress={() => void preview.acceptRequest(request.id)} style={[styles.primary, { backgroundColor: colors.primary }]}>
@@ -267,7 +272,7 @@ export function ConnectionsHome({ showBack = false }: { showBack?: boolean }) {
                 <Text style={[styles.meta, { color: colors.mutedForegroundLight }]} testID="connections-sent-empty">No sent requests.</Text>
               ) : preview.requests.outgoing.map((request) => (
                 <View key={request.id} style={[styles.card, { backgroundColor: colors.surface }]} testID={`connections-sent-${request.id}`}>
-                  <Text style={[styles.name, { color: colors.textOnSurface }]}>{request.member.displayName}</Text>
+                  <Text style={[styles.name, { color: colors.textOnSurface }]}>{presentMemberName(request.member, { connectionAccepted: false })}</Text>
                   <Text style={[styles.meta, { color: colors.mutedForegroundLight }]}>Pending</Text>
                   <TouchableOpacity accessibilityRole="button" testID={`connections-request-cancel-${request.member.id}`} onPress={() => void preview.cancelRequest(request.id)}>
                     <Text style={[styles.link, { color: colors.primary }]}>Cancel request</Text>
@@ -330,11 +335,12 @@ function MemberLine({
   colors: ReturnType<typeof useColors>;
   onPress: () => void;
 }) {
+  const name = presentMemberName(member, { connectionAccepted: member.relationship === 'connected' });
   return (
     <TouchableOpacity accessibilityRole="button" testID={`connections-member-${member.id}`} onPress={onPress} style={[styles.row, { borderBottomColor: colors.border }]}>
-      <Avatar name={member.displayName} colors={colors} />
+      <Avatar name={name} colors={colors} />
       <View style={styles.rowCopy}>
-        <Text style={[styles.name, { color: colors.textOnSurface }]}>{member.displayName}</Text>
+        <Text style={[styles.name, { color: colors.textOnSurface }]}>{name}</Text>
         <Text style={[styles.meta, { color: colors.primary }]}>Demo profile</Text>
       </View>
       <Feather name="chevron-right" size={18} color={colors.mutedForegroundLight} />
@@ -364,6 +370,7 @@ function MemberSheet({
   onMessage: () => void;
 }) {
   const action = member ? memberProfileAction(member.relationship) : null;
+  const name = member ? presentMemberName(member, { connectionAccepted: member.relationship === 'connected' }) : '';
   return (
     <Modal visible={!!member} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.modalRoot}>
@@ -372,8 +379,8 @@ function MemberSheet({
         <View style={[styles.handle, { backgroundColor: colors.border }]} />
         {member && action ? (
           <>
-            <Avatar name={member.displayName} colors={colors} large />
-            <Text style={[styles.sheetName, { color: colors.textOnSurface }]}>{member.displayName}</Text>
+            <Avatar name={name} colors={colors} large />
+            <Text style={[styles.sheetName, { color: colors.textOnSurface }]}>{name}</Text>
             <Text style={[styles.meta, { color: colors.textOnSurface }]}>Bluebird Member</Text>
             <Text style={[styles.meta, { color: colors.primary }]}>Demo profile</Text>
             <Text style={[styles.meta, { color: colors.mutedForegroundLight }]} testID="connections-member-relationship">

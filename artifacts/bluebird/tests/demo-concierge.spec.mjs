@@ -87,8 +87,10 @@ test("concierge navigation stays local and does not add a production request", (
   const policy = readFileSync(resolve(projectRoot, "lib/nativeAuthTestPolicy.ts"), "utf8");
   const readiness = readFileSync(resolve(projectRoot, "lib/productionQueueReadiness.ts"), "utf8");
   assert.match(layout, /name="concierge"/);
-  assert.match(concierge, /if \(demoMode\) \{\s*return <DemoConciergeChat \/>;/);
-  assert.match(concierge, /isAiConciergeIntegrationEnabled\(\)/);
+  // Demo is resolved first by the shared access helper, before the production flag.
+  const accessHook = readFileSync(resolve(projectRoot, "hooks/useConciergeAccess.ts"), "utf8");
+  assert.match(concierge, /case 'demo':\s*return <DemoConciergeChat \/>;/);
+  assert.match(accessHook, /isAiConciergeIntegrationEnabled\(\)/);
   assert.match(concierge, /ProductionAiConciergeChat/);
   assert.match(concierge, /AI Concierge unavailable/);
   assert.match(concierge, /clerk-concierge-unavailable/);

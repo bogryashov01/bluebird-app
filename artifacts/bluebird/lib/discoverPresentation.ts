@@ -1,3 +1,5 @@
+import { presentAircraftLabel } from './aircraftPresentation';
+
 export function getGreetingForHour(hour: number): string {
   if (hour >= 5 && hour < 12) return 'Good morning';
   if (hour >= 12 && hour < 17) return 'Good afternoon';
@@ -49,7 +51,8 @@ export function discoverFlightMatchesQuery(
 ): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return [flight.fromAirport, flight.toAirport, flight.fromCity, flight.toCity, flight.aircraftType]
+  // Search matches the name members see (e.g. "Midsize"), not a hidden model name.
+  return [flight.fromAirport, flight.toAirport, flight.fromCity, flight.toCity, presentAircraftLabel(flight.aircraftType)]
     .some((value) => (value ?? '').toLowerCase().includes(q));
 }
 

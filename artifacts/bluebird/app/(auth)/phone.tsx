@@ -11,6 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { useRequestLoginCode } from '@workspace/api-client-react';
 import { useColors } from '@/hooks/useColors';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { BluebirdLogo } from '@/components/BluebirdLogo';
 import { CLERK_AUTH_CONFIGURATION } from '@/lib/clerkAuthConfig';
 import { usePendingReferralCode } from '@/hooks/usePendingReferralCode';
@@ -23,6 +24,7 @@ import {
 export default function PhoneScreen() {
   const insets = useSafeAreaInsets();
   const colors = useColors();
+  const { readableColumn } = useResponsiveLayout();
   const params = useLocalSearchParams<{ referralCode?: string }>();
   const { code: referralCode, ready: referralCodeReady, error: referralStorageError } =
     usePendingReferralCode(params.referralCode);
@@ -70,9 +72,9 @@ export default function PhoneScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.backgroundMid, paddingTop: topPad }]}>
-      <StatusBar style={colors.scheme === 'dark' ? 'light' : 'dark'} />
+      <StatusBar style="light" />
       <KeyboardAwareScrollViewCompat
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomPad + 24 }]}
+        contentContainerStyle={[styles.scrollContent, readableColumn, { paddingBottom: bottomPad + 24 }]}
         bottomOffset={24}
         keyboardShouldPersistTaps="handled"
       >
@@ -146,11 +148,11 @@ const styles = StyleSheet.create({
   fieldGroup: { gap: 6, marginBottom: 24 },
   label: { fontSize: 13, fontFamily: 'Inter_500Medium', letterSpacing: 0.3 },
   input: {
-    borderWidth: 1, borderRadius: 12, height: 52, paddingHorizontal: 16,
+    borderWidth: 1, borderRadius: 12, minHeight: 52, paddingHorizontal: 16,
     fontSize: 17, fontFamily: 'Inter_400Regular', letterSpacing: 0.5,
   },
   errorText: { fontSize: 12, fontFamily: 'Inter_400Regular' },
-  submitBtn: { height: 56, borderRadius: 999, justifyContent: 'center', alignItems: 'center' },
+  submitBtn: { minHeight: 56, borderRadius: 999, justifyContent: 'center', alignItems: 'center' },
   submitBtnDisabled: { opacity: 0.5 },
   submitBtnText: { fontSize: 16, fontFamily: 'Inter_600SemiBold' },
 });

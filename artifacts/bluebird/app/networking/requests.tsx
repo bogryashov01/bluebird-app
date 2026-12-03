@@ -11,6 +11,7 @@ import { MemberAvatar } from '@/components/MemberAvatar';
 import { useColors } from '@/hooks/useColors';
 import { useAuth } from '@/context/AuthContext';
 import { MemberFeatureGate } from '@/components/MembershipRequiredScreen';
+import { presentMemberName } from '@/lib/memberNamePrivacy';
 
 function requesterReview(requester: object | null | undefined): {
   firstName?: string;
@@ -59,7 +60,11 @@ function NetworkingRequestsScreenContent() {
       renderItem={({ item }) => {
         const requester = item.requester;
         const review = requesterReview(requester);
-        const name = [review.firstName, review.lastInitial].filter((part) => !!part?.trim()).join(' ') || 'A member';
+        // A pending request shows initials only until it is accepted.
+        const name = presentMemberName(
+          { firstName: review.firstName, lastName: review.lastInitial },
+          { connectionAccepted: false, fallback: 'A member' },
+        );
         return (
           <View
             testID={`request-${item.id}`}

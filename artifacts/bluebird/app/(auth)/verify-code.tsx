@@ -13,6 +13,8 @@ import { useRequestLoginCode, useVerifyLoginCode } from '@workspace/api-client-r
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/context/AuthContext';
 import { useColors } from '@/hooks/useColors';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
+import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollViewCompat';
 import { BluebirdLogo } from '@/components/BluebirdLogo';
 import { CLERK_AUTH_CONFIGURATION } from '@/lib/clerkAuthConfig';
 import { usePendingReferralCode } from '@/hooks/usePendingReferralCode';
@@ -22,6 +24,7 @@ const CODE_LENGTH = 6;
 export default function VerifyCodeScreen() {
   const insets = useSafeAreaInsets();
   const colors = useColors();
+  const { readableColumn } = useResponsiveLayout();
   const { signIn, setPendingRegistrationGrant } = useAuth();
   const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ phone?: string; demoCode?: string; cooldown?: string; referralCode?: string }>();
@@ -123,8 +126,13 @@ export default function VerifyCodeScreen() {
   const busy = verifyMutation.isPending;
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.backgroundMid, paddingTop: topPad, paddingBottom: bottomPad + 24 }]}>
-      <StatusBar style={colors.scheme === 'dark' ? 'light' : 'dark'} />
+    <View style={[styles.container, { backgroundColor: colors.backgroundMid, paddingTop: topPad }]}>
+      <StatusBar style="light" />
+      <KeyboardAwareScrollViewCompat
+        contentContainerStyle={[styles.scrollContent, readableColumn, { paddingBottom: bottomPad + 24 }]}
+        bottomOffset={24}
+        keyboardShouldPersistTaps="handled"
+      >
 
       <TouchableOpacity
         style={styles.backBtn}
@@ -231,12 +239,14 @@ export default function VerifyCodeScreen() {
           </Text>
         )}
       </TouchableOpacity>
+      </KeyboardAwareScrollViewCompat>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, paddingHorizontal: 24 },
+  container: { flex: 1 },
+  scrollContent: { paddingHorizontal: 24 },
   backBtn: { marginTop: 8, marginBottom: 24, width: 36, height: 36, justifyContent: 'center' },
   logo: { width: 112, height: 25, marginBottom: 28 },
   title: { fontSize: 28, fontFamily: 'Inter_700Bold', marginBottom: 8 },
@@ -248,7 +258,7 @@ const styles = StyleSheet.create({
   },
   boxes: { flexDirection: 'row', gap: 10, justifyContent: 'space-between' },
   box: {
-    flex: 1, height: 60, borderRadius: 12,
+    flex: 1, minHeight: 60, borderRadius: 12,
     justifyContent: 'center', alignItems: 'center',
   },
   boxDigit: { fontSize: 24, fontFamily: 'Inter_700Bold' },
@@ -261,6 +271,6 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   demoText: { flex: 1, fontSize: 13, fontFamily: 'Inter_400Regular', lineHeight: 19 },
-  resendBtn: { alignSelf: 'center', marginTop: 24, minHeight: 22, justifyContent: 'center' },
+  resendBtn: { alignSelf: 'center', marginTop: 24, minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' },
   resendText: { fontSize: 14, fontFamily: 'Inter_600SemiBold' },
 });

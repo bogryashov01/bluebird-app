@@ -452,12 +452,14 @@ test('members below first request only the position-1 reference', () => {
   assert.equal(canOpenLeaderQueuePreview({ viewerIsLeader: true, connection: 'pending' }), true);
   assert.equal(canOpenLeaderQueuePreview({ viewerIsLeader: true, connection: 'accepted' }), true);
   assert.equal(canOpenLeaderQueuePreview({ viewerIsLeader: true, connection: 'ambiguous' }), true);
+  // Accepted queue connection: full name (queue displayName, then preview API).
   assert.equal(
     presentLeaderPreviewTitle({
       displayName: 'Jordan Ellis',
       firstName: 'Ada',
       lastName: 'Lovelace',
       initials: 'AL',
+      connectionAccepted: true,
     }),
     'Jordan Ellis',
   );
@@ -466,6 +468,7 @@ test('members below first request only the position-1 reference', () => {
       firstName: 'Ada',
       lastName: 'Lovelace',
       initials: 'AL',
+      connectionAccepted: true,
     }),
     'Ada Lovelace',
   );
@@ -474,6 +477,7 @@ test('members below first request only the position-1 reference', () => {
       firstName: null,
       lastName: null,
       initials: 'ok',
+      connectionAccepted: true,
     }),
     'Queue Member · OK',
   );
@@ -482,6 +486,7 @@ test('members below first request only the position-1 reference', () => {
       firstName: 'Ada',
       lastName: null,
       initials: 'AL',
+      connectionAccepted: true,
     }),
     'Ada',
   );
@@ -491,9 +496,35 @@ test('members below first request only the position-1 reference', () => {
       firstName: null,
       lastName: null,
       initials: 'AL',
+      connectionAccepted: true,
     }),
     'Queue Member · AL',
   );
+  // Not accepted (no request, pending, or omitted): initials only.
+  assert.equal(
+    presentLeaderPreviewTitle({
+      displayName: 'Sarah Johnson',
+      firstName: 'Sarah',
+      lastName: 'Johnson',
+      initials: 'SJ',
+    }),
+    'S. J.',
+  );
+  assert.equal(
+    presentLeaderPreviewTitle({
+      displayName: 'Sarah Johnson',
+      firstName: null,
+      lastName: null,
+      initials: 'SJ',
+      connectionAccepted: false,
+    }),
+    'S. J.',
+  );
+  assert.equal(
+    presentLeaderPreviewTitle({ displayName: 'user_secret', firstName: null, lastName: null, initials: 'AL' }),
+    'A. L.',
+  );
+  assert.equal(presentLeaderPreviewTitle({ firstName: null, lastName: null }), 'Queue Member');
   assert.equal(
     explainLeaderQueueSendDisabled({
       connection: { kind: 'hidden' },

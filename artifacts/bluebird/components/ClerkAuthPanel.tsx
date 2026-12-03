@@ -21,6 +21,7 @@ import {
 } from '@/components/ClerkStartupStateView';
 import { useAuth as useAppAuth } from '@/context/AuthContext';
 import { useColors } from '@/hooks/useColors';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { useClerkProviderMounted } from '@/lib/dormantClerkIntegration';
 import {
   beginClerkPhoneAuth,
@@ -97,6 +98,7 @@ function ClerkAuthForm({
 }) {
   const insets = useSafeAreaInsets();
   const colors = useColors();
+  const { readableColumn } = useResponsiveLayout();
   const { isLoaded, isSignedIn, signOut } = useClerkAuth();
   const signInResource = useSignIn();
   const signUpResource = useSignUp();
@@ -308,9 +310,9 @@ function ClerkAuthForm({
         { backgroundColor: colors.backgroundMid, paddingTop: topPad },
       ]}
     >
-      <StatusBar style={colors.scheme === 'dark' ? 'light' : 'dark'} />
+      <StatusBar style="light" />
       <KeyboardAwareScrollViewCompat
-        contentContainerStyle={[styles.content, { paddingBottom: bottomPad + 20 }]}
+        contentContainerStyle={[styles.content, readableColumn, { paddingBottom: bottomPad + 20 }]}
         bottomOffset={72}
         keyboardShouldPersistTaps="handled"
       >

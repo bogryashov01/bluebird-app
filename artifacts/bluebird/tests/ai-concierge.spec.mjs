@@ -165,6 +165,113 @@ test("a successful send posts a UUID clientMessageId and returns both messages",
   assert.equal(canSubmitAiConciergeSend({ inFlight: false, body: "   " }), false);
 });
 
+// Sanitized from the real Production responses (2026-12-03): UUID conversation
+// IDs, a conversation object and hasMore on history, status null on user
+// messages, and the user's clientMessageId echoed on the assistant reply.
+const PRODUCTION_CONVERSATION_ID = "22222222-2222-4222-8222-222222222222";
+
+function productionUser(overrides = {}) {
+  return message({ id: 41, conversationId: PRODUCTION_CONVERSATION_ID, status: null, body: "What is the baggage policy?", ...overrides });
+}
+
+function productionAssistant(overrides = {}) {
+  return assistant({ id: 42, conversationId: PRODUCTION_CONVERSATION_ID, clientMessageId: CLIENT_MESSAGE_ID, ...overrides });
+}
+
+function productionHistory(messages = [productionUser(), productionAssistant()]) {
+  return {
+    conversation: {
+      id: PRODUCTION_CONVERSATION_ID,
+      createdAt: "2026-12-03T16:30:00.000Z",
+      updatedAt: "2026-12-03T16:31:00.000Z",
+    },
+    messages,
+    nextBefore: null,
+    hasMore: false,
+  };
+}
+
+function productionSend(overrides = {}) {
+  return {
+    conversationId: PRODUCTION_CONVERSATION_ID,
+    userMessage: productionUser(),
+    assistantMessage: productionAssistant(),
+    replayed: true,
+    supportUrl: null,
+    ...overrides,
+  };
+}
+
+test("the Production history and send contract parses: UUID conversation IDs, user status null", async () => {
+  const responses = [productionHistory(), productionSend()];
+  const client = createAiConciergeClient({
+    enabled: true,
+    nativeAuthTest: false,
+    environment: "production",
+    baseUrl: "https://bluebirdjets.com/api",
+    getAccessToken: async () => "clerk-session-jwt",
+    fetcher: async () => jsonResponse(responses.shift()),
+  });
+
+  const history = await client.history();
+  assert.equal(history.kind, "loaded");
+  assert.equal(history.data.nextBefore, null);
+  assert.deepEqual(history.data.messages.map((item) => [item.role, item.status, item.conversationId]), [
+    ["user", null, PRODUCTION_CONVERSATION_ID],
+    ["assistant", "answered", PRODUCTION_CONVERSATION_ID],
+  ]);
+  // AI text is passed through unchanged.
+  assert.equal(history.data.messages[1].body, "I can help with published empty-leg flights.");
+
+  const send = await client.send({ clientMessageId: CLIENT_MESSAGE_ID, body: "What is the baggage policy?" });
+  assert.equal(send.kind, "loaded");
+  assert.equal(send.data.conversationId, PRODUCTION_CONVERSATION_ID);
+  assert.equal(send.data.userMessage.status, null);
+  assert.equal(send.data.userMessage.clientMessageId, CLIENT_MESSAGE_ID);
+  assert.equal(send.data.assistantMessage.status, "answered");
+  assert.equal(send.data.replayed, true);
+  assert.equal(send.data.supportUrl, null);
+
+  // Positive integer conversation IDs remain accepted; UUIDs are normalized.
+  assert.equal(parseAiConciergeSendResult({ conversationId: 7, userMessage: message(), assistantMessage: assistant(), replayed: false, supportUrl: null }).conversationId, 7);
+  const upper = PRODUCTION_CONVERSATION_ID.toUpperCase();
+  assert.equal(
+    parseAiConciergeSendResult(productionSend({
+      conversationId: upper,
+      userMessage: productionUser({ conversationId: upper }),
+      assistantMessage: productionAssistant({ conversationId: upper }),
+    })).conversationId,
+    PRODUCTION_CONVERSATION_ID,
+  );
+});
+
+test("the Production contract stays strict: malformed replies and IDs are still rejected", () => {
+  const rejectsHistory = (messages, label) =>
+    assert.throws(() => parseAiConciergeHistoryPage(productionHistory(messages)), TypeError, label);
+  const rejectsSend = (overrides, label) =>
+    assert.throws(() => parseAiConciergeSendResult(productionSend(overrides)), TypeError, label);
+
+  // Assistant replies must still be answered or needs_support.
+  rejectsHistory([productionUser(), productionAssistant({ status: null })], "assistant status null");
+  rejectsHistory([productionAssistant({ status: "sent" })], "assistant status unknown");
+  rejectsSend({ assistantMessage: productionAssistant({ status: null }) }, "send assistant status null");
+  // User status: null is allowed; missing, empty or non-string is not.
+  const { status: _omitted, ...missingStatus } = productionUser();
+  rejectsHistory([missingStatus], "user status missing");
+  rejectsHistory([productionUser({ status: "" })], "user status empty");
+  rejectsHistory([productionUser({ status: 3 })], "user status number");
+  // Conversation IDs: UUID or positive integer only, and consistent on send.
+  for (const bad of ["7", "not-a-uuid", "", 0, -1, 1.5, null]) {
+    rejectsHistory([productionUser({ conversationId: bad })], `conversationId ${JSON.stringify(bad)}`);
+  }
+  rejectsSend({ conversationId: "33333333-3333-4333-8333-333333333333" }, "send conversationId mismatch");
+  rejectsSend({ conversationId: 7 }, "send conversationId type mismatch");
+  // Message IDs stay positive integers.
+  rejectsHistory([productionUser({ id: "41" })], "string message id");
+  // Roles must match their slot.
+  rejectsSend({ userMessage: productionAssistant() }, "assistant in user slot");
+});
+
 test("retries keep the same clientMessageId and duplicate submits are refused", async () => {
   const first = createAiConciergeClientMessageId(() => CLIENT_MESSAGE_ID);
   const second = createAiConciergeClientMessageId(() => CLIENT_MESSAGE_ID);
@@ -320,8 +427,13 @@ test("production Concierge stays gated and demo chat stays isolated", () => {
   const engine = readFileSync(resolve(projectRoot, "lib/demoConcierge.ts"), "utf8");
   const client = readFileSync(resolve(projectRoot, "lib/aiConcierge.ts"), "utf8");
   const hook = readFileSync(resolve(projectRoot, "lib/useAiConcierge.ts"), "utf8");
-  assert.match(concierge, /if \(demoMode\) \{\s*return <DemoConciergeChat \/>;/);
-  assert.match(concierge, /isAiConciergeIntegrationEnabled\(\)/);
+  // Access is decided by the shared helper (demo first, then the flag, then membership).
+  const accessHook = readFileSync(resolve(projectRoot, "hooks/useConciergeAccess.ts"), "utf8");
+  const presentation = readFileSync(resolve(projectRoot, "lib/aiConciergePresentation.ts"), "utf8");
+  assert.match(concierge, /case 'demo':\s*return <DemoConciergeChat \/>;/);
+  assert.match(concierge, /useConciergeAccess\(\)/);
+  assert.match(accessHook, /isAiConciergeIntegrationEnabled\(\)/);
+  assert.match(presentation, /if \(input\.demoMode\) return 'demo';\s*if \(input\.authMode !== 'clerk'\) return 'legacy';\s*if \(!input\.integrationEnabled\) return 'disabled';/);
   assert.match(concierge, /ProductionAiConciergeChat/);
   assert.match(concierge, /clerk-concierge-unavailable/);
   assert.match(production, /useAiConcierge/);

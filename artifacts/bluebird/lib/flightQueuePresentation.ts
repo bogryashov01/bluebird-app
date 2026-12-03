@@ -1,3 +1,5 @@
+import { formatMemberInitials } from './memberNamePrivacy';
+
 export interface FlightQueueMemberView {
   initials: string;
   position: number;
@@ -239,24 +241,49 @@ export function presentLeaderQueuePreviewState(input: {
 }
 
 /**
- * Prefer the queue displayName when the backend reveals it for an eligible
- * leader. Otherwise use secured first/last from the target-preview API, then
- * a clean initials fallback. Never invent a name from the viewer's profile.
+ * Title for the position-1 preview. The full name (queue displayName, then
+ * secured first/last from the target-preview API) is shown only when
+ * GET /me/connections/queue-status reports an accepted connection for this
+ * flight. Otherwise, including while a request is pending, only initials are
+ * shown ("S. J."). Never invent a name from the viewer's profile.
  */
 export function presentLeaderPreviewTitle(input: {
   displayName?: string | null;
   firstName: string | null;
   lastName: string | null;
   initials?: string | null;
+  /** True only for an accepted queue connection (leader connection kind "accepted"). */
+  connectionAccepted?: boolean;
 }): string {
   const displayName = normalizeQueueDisplayName(input.displayName);
-  if (displayName) return displayName;
   const firstName = typeof input.firstName === 'string' ? input.firstName.trim() : '';
   const lastName = typeof input.lastName === 'string' ? input.lastName.trim() : '';
-  if (firstName && lastName) return `${firstName} ${lastName}`;
-  if (firstName) return firstName;
   const initials = presentLeaderPreviewInitials(input.initials);
-  return initials ? `Queue Member · ${initials}` : 'Queue Member';
+  if (input.connectionAccepted === true) {
+    if (displayName) return displayName;
+    if (firstName && lastName) return `${firstName} ${lastName}`;
+    if (firstName) return firstName;
+    return initials ? `Queue Member · ${initials}` : 'Queue Member';
+  }
+  const privateName = firstName || lastName
+    ? formatMemberInitials({ firstName, lastName })
+    : formatMemberInitials({ displayName, initials });
+  return privateName ?? 'Queue Member';
+}
+
+/**
+ * Name shown on a Flight Details queue row. Every row shows initials; the
+ * position-1 row may show the queue displayName only when the viewer's
+ * connection with that member is accepted.
+ */
+export function presentQueueRowName(input: {
+  initials: string;
+  displayName?: string | null;
+  connectionAccepted: boolean;
+}): { name: string; revealed: boolean } {
+  const displayName = normalizeQueueDisplayName(input.displayName);
+  if (input.connectionAccepted && displayName) return { name: displayName, revealed: true };
+  return { name: formatMemberInitials({ initials: input.initials }) ?? input.initials, revealed: false };
 }
 
 export function presentLeaderPreviewInitials(initials: string | null | undefined): string | null {

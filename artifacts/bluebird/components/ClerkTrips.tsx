@@ -14,6 +14,7 @@ import { Feather } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { useAuth } from '@/context/AuthContext';
 import { useClerkAuthSnapshot } from '@/lib/dormantClerkIntegration';
 import { createClerkProductionTokenProvider, type ClerkSessionSnapshot } from '@/lib/clerkProductionTokenProvider';
@@ -31,6 +32,7 @@ import { awardedCurrentFlightIds, memberQueueFlightId, memberQueuePosition } fro
 import { checklistFullyComplete, currentTripChecklistTarget, presentTripChecklistStatus, resolveCurrentTripChecklistNavigation } from '@/lib/winnerChecklist';
 import { canonicalTripFlightId, declinedCurrentFlightIds, tripLifecycleOpenTarget, upcomingOwnedFlightIds } from '@/lib/memberFlightPlacement';
 import { queueRosterQueryPrefix, queueViewerListQueryKey, useMyQueues } from '@/lib/useMyQueues';
+import { presentAircraftLabel, presentAircraftName } from '@/lib/aircraftPresentation';
 
 type TripList = 'current' | 'queues' | 'past';
 
@@ -57,7 +59,7 @@ function ClerkTripCard({
   const originAirport = flight?.fromAirport || leg.originAirport;
   const destinationAirport = flight?.toAirport || leg.destinationAirport;
   const route = originAirport && destinationAirport ? `${originAirport} → ${destinationAirport}` : `${origin} → ${destination}`;
-  const aircraft = flight?.aircraftTypeName?.trim() || flight?.aircraftType?.trim() || leg.aircraftType?.trim() || null;
+  const aircraft = presentAircraftName(flight) || presentAircraftLabel(leg.aircraftType) || null;
   const status = presentTripChecklistStatus({
     list,
     awarded: trip.checklist.awarded,
@@ -137,7 +139,7 @@ function ClerkTripCard({
       <Text style={[styles.route, { color: colors.foreground }]} numberOfLines={2}>{origin} → {destination}</Text>
       <Text testID="clerk-trip-status" style={[styles.meta, { color: colors.foreground }]}>{status}</Text>
       <Text style={[styles.meta, { color: colors.mutedForeground }]} numberOfLines={2}>
-        {[leg.aircraftType, formatDeparture(leg.departureTime)].filter(Boolean).join(' · ')}
+        {[presentAircraftLabel(leg.aircraftType), formatDeparture(leg.departureTime)].filter(Boolean).join(' · ')}
       </Text>
     </View>
   );
@@ -177,6 +179,7 @@ function ClerkTripCard({
 
 export function ClerkTrips() {
   const colors = useColors();
+  const { readableColumn } = useResponsiveLayout();
   const insets = useSafeAreaInsets();
   const { authMode, clerkUserId } = useAuth();
   const demo = useDemoJoinFlow();
@@ -269,7 +272,7 @@ export function ClerkTrips() {
   if (session.isSignedIn !== true || !session.userId || session.userId !== clerkUserId) {
     return (
       <View style={[styles.root, { backgroundColor: colors.background }]}>
-        <View style={[styles.header, { paddingTop: topPad + 24 }]}>
+        <View style={[styles.header, readableColumn, { paddingTop: topPad + 24 }]}>
           <Text style={[styles.headerTitle, { color: colors.foreground }]}>Trips</Text>
         </View>
         <StateMessage
@@ -283,7 +286,7 @@ export function ClerkTrips() {
   if (!configuration) {
     return (
       <View style={[styles.root, { backgroundColor: colors.background }]}>
-        <View style={[styles.header, { paddingTop: topPad + 24 }]}>
+        <View style={[styles.header, readableColumn, { paddingTop: topPad + 24 }]}>
           <Text style={[styles.headerTitle, { color: colors.foreground }]}>Trips</Text>
         </View>
         <StateMessage
@@ -378,7 +381,7 @@ export function ClerkTrips() {
     state = (
       <ScrollView
         style={[styles.body, { backgroundColor: colors.background }]}
-        contentContainerStyle={[styles.list, { paddingBottom: bottomPad + 100 }]}
+        contentContainerStyle={[styles.list, readableColumn, { paddingBottom: bottomPad + 100 }]}
         showsVerticalScrollIndicator={false}
         testID={`clerk-trips-list-${activeList}`}
       >
@@ -402,7 +405,7 @@ export function ClerkTrips() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]} testID="clerk-trips">
-      <View style={[styles.header, { paddingTop: topPad + 24 }]}>
+      <View style={[styles.header, readableColumn, { paddingTop: topPad + 24 }]}>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Trips</Text>
         <View style={[styles.tabRow, { backgroundColor: colors.card }]}>
           {([

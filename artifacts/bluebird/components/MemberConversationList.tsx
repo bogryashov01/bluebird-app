@@ -11,6 +11,7 @@ import { Feather } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { MemberInitialsAvatar } from '@/components/MemberProfileSheet';
 import { useColors } from '@/hooks/useColors';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { formatMemberActivityTime } from '@/lib/memberConnectPresentation';
 import { conversationTitle, formatMemberMessagesUnreadBadge } from '@/lib/memberMessages';
 import { useMemberConversations } from '@/lib/useMemberMessages';
@@ -46,6 +47,7 @@ export function MemberConversationList({
   bottomInset?: number;
 }) {
   const colors = useColors();
+  const { readableColumn } = useResponsiveLayout();
   const inbox = useMemberConversations(active);
   const [nowMs, setNowMs] = React.useState(() => Date.now());
   const view = inbox.view;
@@ -80,7 +82,7 @@ export function MemberConversationList({
       <ScrollView
         testID="member-messages-list"
         style={{ backgroundColor: colors.offWhite }}
-        contentContainerStyle={{ paddingBottom: bottomInset }}
+        contentContainerStyle={[readableColumn, { paddingBottom: bottomInset }]}
       >
         <ConversationListSkeleton colors={colors} />
       </ScrollView>
@@ -110,7 +112,7 @@ export function MemberConversationList({
     <ScrollView
       testID="member-messages-list"
       style={{ backgroundColor: colors.offWhite }}
-      contentContainerStyle={[styles.list, { paddingBottom: bottomInset }]}
+      contentContainerStyle={[styles.list, readableColumn, { paddingBottom: bottomInset }]}
       refreshControl={(
         <RefreshControl
           refreshing={view.kind === 'list' ? view.refreshing : inbox.refreshing}

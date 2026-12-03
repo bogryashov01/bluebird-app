@@ -1,6 +1,7 @@
 import React from 'react';
 import { ThemedTextInput } from '@/components/ThemedTextInput';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 import {
@@ -80,6 +81,7 @@ export function ClerkStartupStateView({
         { backgroundColor: colors.backgroundMid, paddingTop: topPad + 24, paddingBottom: bottomPad + 24 },
       ]}
     >
+      <StatusBar style="light" />
       <Text style={[styles.eyebrow, { color: colors.paleBlue }]}>BLUEBIRD ACCOUNT</Text>
       <Text style={[styles.title, { color: colors.textOnBrand }]}>
         Continue with your phone

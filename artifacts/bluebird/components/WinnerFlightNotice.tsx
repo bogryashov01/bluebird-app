@@ -30,6 +30,7 @@ import {
   winnerActionBlock,
 } from '@/lib/winnerChecklist';
 import { useWinnerActions } from '@/lib/useWinnerActions';
+import { presentAircraftLabel } from '@/lib/aircraftPresentation';
 
 function CompletedChecklistActions({
   trip,
@@ -263,8 +264,8 @@ export function WinnerFlightNotice({
         {departureAirport} → {arrivalAirport}
       </Text>
       <Text style={[styles.meta, { color: colors.mutedForegroundLight }]}>{scheduleLabel}</Text>
-      {!!aircraft?.trim() && (
-        <Text style={[styles.meta, { color: colors.mutedForegroundLight }]} numberOfLines={2}>{aircraft.trim()}</Text>
+      {!!presentAircraftLabel(aircraft) && (
+        <Text style={[styles.meta, { color: colors.mutedForegroundLight }]} numberOfLines={2}>{presentAircraftLabel(aircraft)}</Text>
       )}
       {presentation.kind === 'selected' && (
         <Text testID="winner-confirmation-state" style={[styles.meta, { color: colors.textOnSurface }]}>
