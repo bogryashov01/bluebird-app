@@ -531,7 +531,7 @@ test('EAS TestFlight profile is Production-only and keeps the existing approval 
     assert.equal(Object.hasOwn(profile.env, forbiddenOverride), false);
   }
 
-  assert.equal(app.version, '1.0.0');
+  assert.equal(app.version, '1.0.1');
   assert.equal(app.ios.bundleIdentifier, 'com.bluebirdjets.app');
   assert.equal(app.ios.buildNumber, '1', 'do not guess or advance an unverified uploaded build number');
   assert.match(layoutSource, /setBaseUrl\('https:\/\/bluebirdjets\.com'\)/);
@@ -572,10 +572,11 @@ test('the live internal TestFlight profile enables queue mutations, connections,
     EXPO_PUBLIC_BLUEBIRD_MEMBER_MESSAGES: 'true',
     EXPO_PUBLIC_BLUEBIRD_PUSH_REGISTRATION: 'true',
     EXPO_PUBLIC_BLUEBIRD_ACCOUNT_DELETION: 'true',
+    EXPO_PUBLIC_BLUEBIRD_AI_CONCIERGE: 'true',
   });
   assert.equal(Object.hasOwn(live.env, 'EXPO_PUBLIC_BLUEBIRD_MESSAGING_REALTIME'), false);
   assert.equal(live.env.EXPO_PUBLIC_BLUEBIRD_ACCOUNT_DELETION, 'true');
-  assert.equal(Object.hasOwn(live.env, 'EXPO_PUBLIC_BLUEBIRD_AI_CONCIERGE'), false);
+  assert.equal(live.env.EXPO_PUBLIC_BLUEBIRD_AI_CONCIERGE, 'true');
   const production = eas.build.production.env ?? {};
   const clerkDebug = eas.build['production-clerk-debug'].env;
   assert.notEqual(production.EXPO_PUBLIC_BLUEBIRD_MEMBER_CONNECTIONS, 'true');

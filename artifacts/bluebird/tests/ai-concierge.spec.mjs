@@ -74,8 +74,16 @@ test("the AI Concierge integration stays off unless explicitly enabled", () => {
   if (previous === undefined) delete process.env.EXPO_PUBLIC_BLUEBIRD_AI_CONCIERGE;
   else process.env.EXPO_PUBLIC_BLUEBIRD_AI_CONCIERGE = previous;
 
-  const eas = readFileSync(resolve(projectRoot, "eas.json"), "utf8");
-  assert.equal(eas.includes("EXPO_PUBLIC_BLUEBIRD_AI_CONCIERGE"), false);
+  // Only the live internal TestFlight profile (and the journey profile that
+  // extends it) enables the Concierge; every other profile leaves it off.
+  const builds = JSON.parse(readFileSync(resolve(projectRoot, "eas.json"), "utf8")).build;
+  for (const [name, profile] of Object.entries(builds)) {
+    const flag = profile.env?.EXPO_PUBLIC_BLUEBIRD_AI_CONCIERGE;
+    if (name === "production-live-internal") assert.equal(flag, "true");
+    else assert.equal(flag, undefined, name);
+  }
+  assert.equal(builds["production-live-journey-internal"].extends, "production-live-internal");
+  assert.equal(builds.production.env?.EXPO_PUBLIC_BLUEBIRD_AI_CONCIERGE, undefined);
   assert.equal(AI_CONCIERGE_SEND_TIMEOUT_MS >= 30_000, true);
 });
 

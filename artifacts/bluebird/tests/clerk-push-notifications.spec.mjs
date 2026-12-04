@@ -354,13 +354,14 @@ test("Clerk push registration does not call the legacy JWT endpoint or persist t
   assert.equal(live.EXPO_PUBLIC_BLUEBIRD_MEMBER_MESSAGES, "true");
   assert.equal(Object.hasOwn(live, "EXPO_PUBLIC_BLUEBIRD_MESSAGING_REALTIME"), false);
   assert.equal(live.EXPO_PUBLIC_BLUEBIRD_ACCOUNT_DELETION, "true");
-  assert.equal(Object.hasOwn(live, "EXPO_PUBLIC_BLUEBIRD_AI_CONCIERGE"), false);
+  assert.equal(live.EXPO_PUBLIC_BLUEBIRD_AI_CONCIERGE, "true");
   const journey = builds["production-live-journey-internal"].env;
   assert.equal(journey.EXPO_PUBLIC_BLUEBIRD_MEMBER_CONNECTIONS, "true");
   assert.equal(journey.EXPO_PUBLIC_BLUEBIRD_MEMBER_MESSAGES, "true");
   assert.equal(Object.hasOwn(journey, "EXPO_PUBLIC_BLUEBIRD_MESSAGING_REALTIME"), false);
   // Journey inherits ACCOUNT_DELETION from production-live-internal; do not disable it.
   assert.notEqual(journey.EXPO_PUBLIC_BLUEBIRD_ACCOUNT_DELETION, "false");
+  // Journey inherits AI_CONCIERGE from production-live-internal; do not override it.
   assert.equal(Object.hasOwn(journey, "EXPO_PUBLIC_BLUEBIRD_AI_CONCIERGE"), false);
   for (const [name, profile] of Object.entries(builds)) {
     if (name === "production-live-internal" || name === "production-live-journey-internal") continue;

@@ -48,7 +48,8 @@
         "EXPO_PUBLIC_BLUEBIRD_MEMBER_CONNECTIONS": "true",
         "EXPO_PUBLIC_BLUEBIRD_MEMBER_MESSAGES": "true",
         "EXPO_PUBLIC_BLUEBIRD_PUSH_REGISTRATION": "true",
-        "EXPO_PUBLIC_BLUEBIRD_ACCOUNT_DELETION": "true"
+        "EXPO_PUBLIC_BLUEBIRD_ACCOUNT_DELETION": "true",
+        "EXPO_PUBLIC_BLUEBIRD_AI_CONCIERGE": "true"
       }
     },
     "production-live-journey-internal": {

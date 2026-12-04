@@ -216,9 +216,11 @@ test('chat: keyboard, composer, scrolling, accessibility, responsive width, AI t
   assert.doesNotMatch(chat, /AsyncStorage|SecureStore/);
 });
 
-test('release build profiles keep the Concierge disabled', () => {
+test('only the live internal TestFlight profile enables the Concierge', () => {
   const eas = JSON.parse(read('eas.json'));
   for (const [name, profile] of Object.entries(eas.build ?? {})) {
-    assert.equal(Object.hasOwn(profile.env ?? {}, 'EXPO_PUBLIC_BLUEBIRD_AI_CONCIERGE'), false, name);
+    const flag = (profile.env ?? {}).EXPO_PUBLIC_BLUEBIRD_AI_CONCIERGE;
+    if (name === 'production-live-internal') assert.equal(flag, 'true', name);
+    else assert.equal(flag, undefined, name);
   }
 });
