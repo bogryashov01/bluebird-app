@@ -11,6 +11,13 @@ import { Feather } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useColors } from '@/hooks/useColors';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
+import { useCountdownClock } from '@/hooks/useCountdownClock';
+import {
+  joinDateAndPeriod,
+  presentDeparturePeriod,
+  presentWaitlistCountdown,
+  type WaitlistCountdown,
+} from '@/lib/flightSchedulePresentation';
 import {
   getGetQueueStatusQueryKey, getListFlightsQueryKey, getListTripsQueryKey,
   useListFlights, useGetQueueStatus, useListTrips,
@@ -20,6 +27,12 @@ import { useAuth } from '@/context/AuthContext';
 import { useConciergeAccess } from '@/hooks/useConciergeAccess';
 import { isLegacyMemberQueryEnabled, shouldUseLocalFlightReadMode } from '@/lib/clerkAuthSession';
 import {
+  airportCodeReferenceStatus,
+  discoverAirportCodes,
+  discoverAirportCodeToVerify,
+  discoverStateLookupStatus,
+  discoverStateQuery,
+  type DiscoverStateLookupStatus,
   discoverResultCountLabel,
   durationInMinutes,
   filterDiscoverFlights,
@@ -32,6 +45,7 @@ import FlightMapView from '@/components/FlightMap';
 import { BluebirdLogo } from '@/components/BluebirdLogo';
 import {
   fetchProductionAirports,
+  fetchProductionAirportsInBatches,
   fetchProductionFlights,
   getFlightImagePresentation,
   getFlightAirportCodes,
@@ -45,7 +59,9 @@ import {
   type FlightView,
 } from '@/lib/productionFlights';
 import { fetchFullAppDemoFlights } from '@/lib/fullAppDemoLiveReads';
+import { usStateOfAirport } from '@/lib/usStates';
 import { presentAircraft, presentAircraftLabel } from '@/lib/aircraftPresentation';
+const NO_AIRPORTS: AirportRecord[] = [];
 const AIRCRAFT_IMAGES: { match: RegExp; source: any }[] = [
   { match: /gulfstream|g280|challenger|falcon/i, source: require('@/assets/images/aircraft-heavy.jpg') },
   { match: /king air|pilatus|pc-12|turboprop/i, source: require('@/assets/images/aircraft-turboprop.jpg') },
@@ -57,34 +73,29 @@ function aircraftImage(type: string | null) {
   return AIRCRAFT_IMAGES.find((a) => a.match.test(type ?? ''))?.source ?? LIGHT_JET;
 }
 
+/**
+ * Departure date (origin airport's calendar day) and approximate period, as on
+ * the web: "Wed, Dec 10 · Late morning". The waitlist closing time is shown
+ * separately, as a countdown, and never here.
+ */
 function formatDateTime(flight: FlightView): string {
-  const parts: string[] = [];
-  if (flight.departureDate) {
-    const [year, month, day] = flight.departureDate.split('-').map(Number);
-    const date = new Date(year, month - 1, day);
-    if (!Number.isNaN(date.valueOf())) {
-      parts.push(date.toLocaleDateString('en-US', {
-        weekday: 'short', month: 'short', day: 'numeric',
-      }));
-    }
-  }
-  if (flight.departureTime) {
-    const [hourText, minuteText] = flight.departureTime.split(':');
-    const hour = Number(hourText);
-    const minute = Number(minuteText);
-    if (Number.isInteger(hour) && Number.isInteger(minute)) {
-      const ampm = hour >= 12 ? 'P' : 'A';
-      parts.push(`${hour % 12 || 12}:${String(minute).padStart(2, '0')}${ampm}${flight.departureTimeZone ? ` ${flight.departureTimeZone}` : ''}`);
-    }
-  }
-  return parts.length ? parts.join(' · ') : 'Schedule unavailable';
+  const date = validDepartureDate(flight.departureDate);
+  const dateLabel = date
+    ? date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+    : null;
+  return joinDateAndPeriod(dateLabel, presentDeparturePeriod(flight)) ?? 'Schedule unavailable';
 }
 
 function formatDepartureDate(flight: FlightView): string {
   const date = validDepartureDate(flight.departureDate);
-  return date
+  const dateLabel = date
     ? date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
-    : 'Departure date unavailable';
+    : null;
+  return joinDateAndPeriod(dateLabel, presentDeparturePeriod(flight)) ?? 'Departure date unavailable';
+}
+
+function waitlistAccessibilityText(countdown: WaitlistCountdown): string {
+  return countdown.label ? ` ${countdown.label}.` : '';
 }
 
 function featuredPrice(flight: FlightView): string | null {
@@ -150,8 +161,12 @@ interface HeaderProps {
   filters: FlightFilter[];
   onFilterChange: (filter: FlightFilter) => void;
   showEmpty: boolean;
+  stateLookup: DiscoverStateLookupStatus;
+  stateLookupRetrying: boolean;
+  onStateLookupRetry: () => void;
   hasActiveQuery: boolean;
   onClearSearchFromEmpty: () => void;
+  nowMs: number;
 }
 
 /**
@@ -162,8 +177,10 @@ interface HeaderProps {
 const DiscoverHeader = React.memo(function DiscoverHeader({
   colors, topPad, demoMode, showConcierge, greetingText, userName, resultCount, productionReadOnly, featured, search, onSearchChange, onClearSearch,
   view, onViewChange, mapFlights, mapAirports, mapLoading, mapError, onMapRetry, onMapGestureActive,
-  filter, filters, onFilterChange, showEmpty, hasActiveQuery, onClearSearchFromEmpty,
+  filter, filters, onFilterChange, showEmpty, stateLookup, stateLookupRetrying, onStateLookupRetry,
+  hasActiveQuery, onClearSearchFromEmpty, nowMs,
 }: HeaderProps) {
+  const featuredCountdown = presentWaitlistCountdown(featured?.queueClosesAt, nowMs);
   const featuredImage = featured
     ? featured.imageUrl
       ? { uri: featured.imageUrl }
@@ -209,6 +226,7 @@ const DiscoverHeader = React.memo(function DiscoverHeader({
           filter,
           hasQuery: hasActiveQuery,
           productionReadOnly,
+          lookupStatus: stateLookup,
         })}
       </Text>
       {/* Featured empty leg stays independent of the active search and filters. */}
@@ -219,7 +237,7 @@ const DiscoverHeader = React.memo(function DiscoverHeader({
           activeOpacity={0.85}
           onPress={() => openFlightDetails(featured, demoMode)}
           accessibilityRole="button"
-          accessibilityLabel={`Featured flight from ${airportLabel(featured.fromAirport, featured.fromCity)} to ${airportLabel(featured.toAirport, featured.toCity)}. ${formatDepartureDate(featured)}`}
+          accessibilityLabel={`Featured flight from ${airportLabel(featured.fromAirport, featured.fromCity)} to ${airportLabel(featured.toAirport, featured.toCity)}. ${formatDepartureDate(featured)}.${waitlistAccessibilityText(featuredCountdown)}`}
         >
           <View style={[styles.featuredImage, { backgroundColor: colors.backgroundMid }]}>
             {featuredImage && (
@@ -246,6 +264,14 @@ const DiscoverHeader = React.memo(function DiscoverHeader({
               <Text testID="discover-featured-date" style={[styles.featuredMeta, { color: colors.mutedOnBrand, fontFamily: 'Inter_400Regular' }]}>
                 {formatDepartureDate(featured)}
               </Text>
+              {featuredCountdown.label && (
+                <Text
+                  testID="discover-featured-waitlist"
+                  style={[styles.featuredMeta, { color: colors.textOnBrand, fontFamily: 'Inter_600SemiBold' }]}
+                  numberOfLines={1}>
+                  {featuredCountdown.label}
+                </Text>
+              )}
               {featuredDetails.length > 0 && (
                 <Text testID="discover-featured-details" style={[styles.featuredDetails, { color: colors.mutedOnBrand, fontFamily: 'Inter_400Regular' }]} numberOfLines={1}>
                   {featuredDetails.join(' · ')}
@@ -261,7 +287,7 @@ const DiscoverHeader = React.memo(function DiscoverHeader({
         <Feather name="search" size={16} color={colors.mutedForeground} />
         <ThemedTextInput
           style={[styles.searchInput, { color: colors.foreground, fontFamily: 'Inter_400Regular' }]}
-          placeholder="Search routes, airports, aircraft"
+          placeholder="Search city, airport or state"
           placeholderTextColor={colors.mutedForeground}
           value={search}
           onChangeText={onSearchChange}
@@ -343,7 +369,34 @@ const DiscoverHeader = React.memo(function DiscoverHeader({
         )}
       </View>
 
-      {view === 'map' && (
+      {/* A state search waits for the airport states before showing any result,
+          empty state or map, and offers a retry if they could not be loaded. */}
+      {stateLookup === 'loading' && (
+        <View testID="discover-state-search-loading" style={styles.mapPlaceholder}>
+          <ActivityIndicator color={colors.primary} />
+        </View>
+      )}
+      {stateLookup === 'error' && (
+        <View testID="discover-state-search-error" style={styles.mapPlaceholder}>
+          <Feather name="wifi-off" size={28} color={colors.mutedForeground} />
+          <Text style={[styles.emptyText, { color: colors.mutedForeground, fontFamily: 'Inter_400Regular' }]}>
+            Couldn’t load airport states for this search. Check your connection and try again.
+          </Text>
+          <TouchableOpacity
+            testID="discover-state-search-retry"
+            style={[styles.retryBtn, { borderColor: colors.border }]}
+            onPress={onStateLookupRetry}
+            disabled={stateLookupRetrying}
+            accessibilityRole="button"
+          >
+            {stateLookupRetrying
+              ? <ActivityIndicator color={colors.primary} />
+              : <Text style={[styles.retryText, { color: colors.foreground, fontFamily: 'Inter_500Medium' }]}>Try again</Text>}
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {stateLookup === 'ready' && view === 'map' && (
         mapFlights.length > 0 ? (
           mapLoading ? (
             <View style={styles.mapPlaceholder}>
@@ -392,7 +445,7 @@ const DiscoverHeader = React.memo(function DiscoverHeader({
         )
       )}
 
-      {showEmpty && (
+      {stateLookup === 'ready' && showEmpty && (
         <View style={styles.mapPlaceholder}>
           <Feather name="send" size={28} color={colors.mutedForeground} style={{ transform: [{ rotate: '-45deg' }] }} />
           <Text
@@ -431,6 +484,8 @@ export default function DiscoverScreen() {
   const [filter, setFilter] = useState<FlightFilter>('all');
   const [greetingText, setGreetingText] = useState(() => getGreetingForHour(new Date().getHours()));
   const [featuredFlightId, setFeaturedFlightId] = useState<string | null>(null);
+  // Live waitlist countdowns; refreshed on a timer, on focus and on return to the foreground.
+  const nowMs = useCountdownClock();
 
   useFocusEffect(React.useCallback(() => {
     const refreshGreeting = () => setGreetingText(getGreetingForHour(new Date().getHours()));
@@ -515,20 +570,79 @@ export default function DiscoverScreen() {
   const featured = all.find((flight) => flight.id === featuredFlightId);
   const q = search.trim().toLowerCase();
 
-  const filters: FlightFilter[] = [
+  const hasWeekFilter = all.some((flight) => validDepartureDate(flight.departureDate));
+  const hasShortFilter = all.some((flight) => durationInMinutes(flight.duration) !== null);
+  const filters = React.useMemo<FlightFilter[]>(() => [
     'all',
-    ...(all.some((flight) => validDepartureDate(flight.departureDate)) ? ['week' as const] : []),
-    ...(all.some((flight) => durationInMinutes(flight.duration) !== null) ? ['short' as const] : []),
-  ];
+    ...(hasWeekFilter ? ['week' as const] : []),
+    ...(hasShortFilter ? ['short' as const] : []),
+  ], [hasWeekFilter, hasShortFilter]);
   const selectedFilter: FlightFilter = filters.includes(filter) ? filter : 'all';
+
+  // A 3–4 letter query that no listed flight uses is checked against the existing
+  // Production airport lookup (the same endpoint the map uses), so a real airport
+  // code like ELP returns no flights instead of PNE–PHL via "PhiladELPhia".
+  const catalogAirportCodes = React.useMemo(() => discoverAirportCodes(all), [all]);
+  const codeToVerify = discoverAirportCodeToVerify(q, catalogAirportCodes);
+  const airportCodeLookup = useQuery({
+    queryKey: ['production-airports', [codeToVerify]],
+    queryFn: ({ signal }) => fetchProductionAirports([codeToVerify!], { signal }),
+    enabled: !demoMode && codeToVerify !== null,
+    staleTime: 24 * 60 * 60 * 1000,
+    retry: shouldRetryProductionRead,
+    retryDelay: productionReadRetryDelay,
+  });
+  const codeLookupStatus = airportCodeLookup.status;
+  const codeLookupData = airportCodeLookup.data;
+  const airportReference = React.useMemo(
+    () => demoMode || codeToVerify === null
+      ? undefined
+      : () => airportCodeReferenceStatus(codeToVerify, { status: codeLookupStatus, data: codeLookupData }),
+    [demoMode, codeToVerify, codeLookupStatus, codeLookupData],
+  );
+
+  // A US state query ("Florida", "FL") matches by the `state` each airport record
+  // carries in the existing Production airport lookup, for every airport in the
+  // catalog, so list and map share one result set. Loaded once a search starts.
+  const stateQuery = discoverStateQuery(q, catalogAirportCodes);
+  const catalogAirportCodeList = React.useMemo(
+    () => [...catalogAirportCodes].sort(),
+    [catalogAirportCodes],
+  );
+  const catalogAirportLookup = useQuery({
+    queryKey: ['production-airports', catalogAirportCodeList],
+    queryFn: ({ signal }) => fetchProductionAirportsInBatches(catalogAirportCodeList, { signal }),
+    enabled: !demoMode && q.length > 0 && catalogAirportCodeList.length > 0,
+    staleTime: 24 * 60 * 60 * 1000,
+    retry: shouldRetryProductionRead,
+    retryDelay: productionReadRetryDelay,
+  });
+  const catalogAirports = catalogAirportLookup.data;
+  const stateLookup = discoverStateLookupStatus({
+    isStateQuery: stateQuery !== null,
+    lookupEnabled: !demoMode && catalogAirportCodeList.length > 0,
+    hasData: catalogAirports !== undefined,
+    isError: catalogAirportLookup.isError,
+  });
+  const airportStates = React.useMemo(() => {
+    if (!stateQuery || !catalogAirports) return undefined;
+    const states = new Map<string, string>();
+    for (const airport of catalogAirports) {
+      const state = usStateOfAirport(airport);
+      if (state) states.set(airport.code.trim().toUpperCase(), state);
+    }
+    return (code: string) => states.get(code) ?? null;
+  }, [stateQuery, catalogAirports]);
 
   const visibleFlights = React.useMemo(
     () => filterDiscoverFlights(all, {
       query: q,
       filter: selectedFilter,
       now: new Date(),
+      airportReference,
+      airportStates,
     }),
-    [all, q, selectedFilter],
+    [all, q, selectedFilter, airportReference, airportStates],
   );
   const filteredFlights = visibleFlights;
   const mapFlights = visibleFlights;
@@ -542,6 +656,24 @@ export default function DiscoverScreen() {
     retryDelay: productionReadRetryDelay,
   });
 
+  // Stable header props, so DiscoverHeader (and the map inside it) skip the
+  // re-render when the page-scroll lock flips on every map touch.
+  const onViewChange = React.useCallback((next: 'list' | 'map') => {
+    setMapGestureActive(false);
+    setView(next);
+  }, []);
+  const refetchMapAirports = airportQuery.refetch;
+  const onMapRetry = React.useCallback(() => { void refetchMapAirports(); }, [refetchMapAirports]);
+  const refetchCatalogAirports = catalogAirportLookup.refetch;
+  const onStateLookupRetry = React.useCallback(
+    () => { void refetchCatalogAirports(); },
+    [refetchCatalogAirports],
+  );
+  // Only the first load (no airport data yet) replaces the map with a spinner or
+  // error. A background refresh keeps the map mounted, with the user's position.
+  const mapAirportsLoading = airportQuery.data === undefined && airportQuery.isFetching;
+  const mapAirportsError = airportQuery.data === undefined && airportQuery.isError;
+
   const onClearSearch = React.useCallback(() => setSearch(''), []);
   const onResetResults = React.useCallback(() => {
     setSearch('');
@@ -553,7 +685,9 @@ export default function DiscoverScreen() {
     await Promise.all(refreshes);
   }, [refetchFlights, view, airportCodes, airportQuery.refetch]);
 
-  const renderCard = ({ item }: { item: FlightView }) => (
+  const renderCard = ({ item }: { item: FlightView }) => {
+    const countdown = presentWaitlistCountdown(item.queueClosesAt, nowMs);
+    return (
     <TouchableOpacity
       testID={item.source === 'production'
         ? `production-flight-card-${item.id}`
@@ -562,7 +696,7 @@ export default function DiscoverScreen() {
       activeOpacity={0.8}
       onPress={() => openFlightDetails(item, demoMode)}
       accessibilityRole="button"
-      accessibilityLabel={`Flight from ${airportLabel(item.fromAirport, item.fromCity)} to ${airportLabel(item.toAirport, item.toCity)}. ${formatDateTime(item)}`}
+      accessibilityLabel={`Flight from ${airportLabel(item.fromAirport, item.fromCity)} to ${airportLabel(item.toAirport, item.toCity)}. ${formatDateTime(item)}.${waitlistAccessibilityText(countdown)}`}
     >
       {getFlightImagePresentation(item) === 'unavailable' ? (
         <View style={[styles.cardThumb, styles.cardThumbPlaceholder, { backgroundColor: colors.muted }]}>
@@ -585,6 +719,17 @@ export default function DiscoverScreen() {
         <Text style={[styles.cardMeta, { color: colors.mutedForeground, fontFamily: 'Inter_400Regular' }]} numberOfLines={1}>
           {[presentAircraftLabel(item.aircraftType), formatDateTime(item)].filter(Boolean).join(' · ')}
         </Text>
+        {countdown.label && (
+          <Text
+            testID={`discover-waitlist-${countdown.state}-${item.id}`}
+            style={[styles.cardMeta, {
+              color: countdown.state === 'open' ? colors.primary : colors.mutedForeground,
+              fontFamily: 'Inter_600SemiBold',
+            }]}
+            numberOfLines={1}>
+            {countdown.label}
+          </Text>
+        )}
         {item.source === 'local' && (
           <Text
             testID={`full-app-demo-fixture-badge-${item.id}`}
@@ -596,7 +741,8 @@ export default function DiscoverScreen() {
       </View>
       <Feather name="chevron-right" size={17} color={colors.mutedForeground} />
     </TouchableOpacity>
-  );
+    );
+  };
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -626,9 +772,10 @@ export default function DiscoverScreen() {
         </View>
       ) : (
         <FlatList
-          data={view === 'list' ? filteredFlights : []}
+          data={view === 'list' && stateLookup === 'ready' ? filteredFlights : []}
           keyExtractor={(item) => item.id}
           renderItem={renderCard}
+          extraData={nowMs}
           style={{ backgroundColor: colors.background }}
           contentContainerStyle={[readableColumn, { paddingBottom: 120 }]}
           showsVerticalScrollIndicator={false}
@@ -658,22 +805,23 @@ export default function DiscoverScreen() {
               onSearchChange={setSearch}
               onClearSearch={onClearSearch}
               view={view}
-              onViewChange={(next) => {
-                setMapGestureActive(false);
-                setView(next);
-              }}
+              onViewChange={onViewChange}
               mapFlights={mapFlights}
-              mapAirports={airportQuery.data ?? []}
-              mapLoading={airportQuery.isFetching}
-              mapError={airportQuery.isError}
-              onMapRetry={() => airportQuery.refetch()}
+              mapAirports={airportQuery.data ?? NO_AIRPORTS}
+              mapLoading={mapAirportsLoading}
+              mapError={mapAirportsError}
+              onMapRetry={onMapRetry}
               onMapGestureActive={setMapGestureActive}
               filter={selectedFilter}
               filters={filters}
               onFilterChange={setFilter}
               showEmpty={view === 'list' && filteredFlights.length === 0}
+              stateLookup={stateLookup}
+              stateLookupRetrying={catalogAirportLookup.isFetching}
+              onStateLookupRetry={onStateLookupRetry}
               hasActiveQuery={q.length > 0}
               onClearSearchFromEmpty={onResetResults}
+              nowMs={nowMs}
             />
           }
         />

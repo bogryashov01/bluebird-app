@@ -119,6 +119,7 @@ import {
 } from '@/lib/productionFlights';
 import { useMemberFeatureAccess } from '@/context/MembershipEntitlementContext';
 import { presentAircraft } from '@/lib/aircraftPresentation';
+import { joinDateAndPeriod, presentDeparturePeriod } from '@/lib/flightSchedulePresentation';
 import { openMembershipPlans } from '@/components/MembershipRequiredScreen';
 import { MEMBERSHIP_REQUIRED_MESSAGE, VIEW_MEMBERSHIP_PLANS } from '@/lib/membershipEntitlement';
 
@@ -800,8 +801,11 @@ export default function FlightDetailScreen() {
   const dateLabel = formatDate(f.departureDate);
   const arrivalDateLabel = formatDate(f.arrivalDate);
   const distinctArrivalDate = arrivalDateLabel && arrivalDateLabel !== dateLabel ? arrivalDateLabel : null;
+  // "Wednesday, December 10 · Late morning": the period comes from departureTime in
+  // the origin airport's zone (as on the web), never from the waitlist closing time.
+  const departurePeriod = presentDeparturePeriod(f);
   const scheduleParts = [
-    dateLabel,
+    joinDateAndPeriod(dateLabel, departurePeriod),
     departureTime ? `Departs ${departureTime}${f.departureTimeZone ? ` ${f.departureTimeZone}` : ''}` : null,
   ].filter((part): part is string => !!part);
   const routeSummary = fromAirport || toAirport ? `${fromAirport ?? '—'} → ${toAirport ?? '—'}` : 'Route unavailable';
@@ -1600,7 +1604,7 @@ export default function FlightDetailScreen() {
             </Text>
           )}
           {scheduleParts.length > 0 && (
-            <Text style={[styles.dateText, { color: colors.mutedForegroundLight }]} numberOfLines={1}>
+            <Text testID="flight-detail-schedule" style={[styles.dateText, { color: colors.mutedForegroundLight }]} numberOfLines={2}>
               {scheduleParts.join(' · ')}
             </Text>
           )}

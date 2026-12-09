@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import colors from '@/constants/colors';
 import { useTheme } from '@/context/ThemeContext';
 
@@ -11,11 +12,15 @@ import { useTheme } from '@/context/ThemeContext';
  */
 export function useColors() {
   const { scheme } = useTheme();
-  const palette = scheme === 'dark' ? colors.dark : colors.light;
-  return {
-    ...palette,
-    radius: colors.radius,
-    /** 'light' | 'dark' — the resolved scheme, for conditional styling. */
-    scheme,
-  };
+  // One object per scheme, so memoized components that take `colors` as a prop
+  // are not re-rendered by every parent render.
+  return useMemo(() => {
+    const palette = scheme === 'dark' ? colors.dark : colors.light;
+    return {
+      ...palette,
+      radius: colors.radius,
+      /** 'light' | 'dark' — the resolved scheme, for conditional styling. */
+      scheme,
+    };
+  }, [scheme]);
 }

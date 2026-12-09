@@ -400,7 +400,7 @@ test("Discover cards load their selected detail and preserve search when returni
   });
 
   await page.goto("/discover");
-  const search = page.getByPlaceholder("Search routes, airports, aircraft");
+  const search = page.getByPlaceholder("Search city, airport or state");
   await search.fill("DAL");
 
   const dallasFlight = page.getByTestId("production-flight-card-81001");
@@ -498,7 +498,7 @@ test("Discover opens the correct SAT and HEF flights from both ends of each card
   });
 
   await page.goto("/discover");
-  const search = page.getByPlaceholder("Search routes, airports, aircraft");
+  const search = page.getByPlaceholder("Search city, airport or state");
   await search.fill("SAT");
   const satCard = page.getByTestId("production-flight-card-81003");
   await expect(satCard).toBeVisible();
@@ -564,7 +564,7 @@ test("Discover keeps one real featured flight through search and opens that flig
     await expect(page.getByTestId("discover-featured-details")).not.toContainText("$");
   }
 
-  const search = page.getByPlaceholder("Search routes, airports, aircraft");
+  const search = page.getByPlaceholder("Search city, airport or state");
   await search.fill("no matching route");
   await expect(page.getByText("No flights match", { exact: true })).toBeVisible();
   await expect(featured).toHaveCount(1);
@@ -934,7 +934,7 @@ test("Map coordinates stay tied to the latest filtered route when earlier coordi
 
   await page.goto("/discover");
   await expect(page.getByTestId("production-flight-card-81001")).toBeVisible();
-  const input = page.getByPlaceholder("Search routes, airports, aircraft");
+  const input = page.getByPlaceholder("Search city, airport or state");
   await input.fill("DAL");
   await page.getByText("Map", { exact: true }).click();
   await expect.poll(() => oldAirportLookupStarted).toBe(true);

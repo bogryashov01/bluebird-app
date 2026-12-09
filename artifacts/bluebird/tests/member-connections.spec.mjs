@@ -29,6 +29,8 @@ import {
 import {
   discoveredStateFromDiscoveryMember,
   discoveredStateFromRelationshipConflict,
+  FIND_MEMBER_PHONE_HINT,
+  FIND_MEMBER_PHONE_PLACEHOLDER,
   formatMemberActivityTime,
   inferDiscoveredStateFromConnectionLists,
   memberInitials,
@@ -1288,4 +1290,28 @@ test("Find Member is phone-only and its validation copy says so", () => {
   assert.match(hook, /invalid_contact: 'Enter a valid phone number\.'/);
   assert.match(screen, /connections\.discover\(\{ phoneE164: phone \}\)/);
   assert.doesNotMatch(screen, /connections\.discover\(\{[^}]*email/);
+});
+
+test("Feedback 2: Find Member shows the requested hint and an international placeholder", () => {
+  assert.equal(FIND_MEMBER_PHONE_HINT, "Search by phone number including country code.");
+  assert.equal(FIND_MEMBER_PHONE_PLACEHOLDER, "+1 (555) 000-0000");
+  const screen = readFileSync(resolve(projectRoot, "components/MemberConnectionsScreen.tsx"), "utf8");
+  assert.match(screen, /testID="member-connections-phone-hint"[\s\S]{0,160}\{FIND_MEMBER_PHONE_HINT\}/);
+  assert.match(screen, /placeholder=\{FIND_MEMBER_PHONE_PLACEHOLDER\}/);
+  assert.match(screen, /accessibilityHint=\{FIND_MEMBER_PHONE_HINT\}/);
+  assert.doesNotMatch(screen, /Search by phone number\.</);
+  // The untouched field is empty so the placeholder is visible; the "+" prefix helper still owns input.
+  assert.match(screen, /value: phone === '' \? '' : phoneFieldProps\.value/);
+  assert.match(screen, /phonePlusPrefixFieldProps\(phone,/);
+  assert.match(screen, /discoverConnectionQuery\(\{ phoneE164: phone \}\)/);
+});
+
+test("Feedback 2: international validation is unchanged by the formatted placeholder", () => {
+  // The placeholder is an example only; the search still sends E.164.
+  assert.equal(discoverConnectionQuery({ phoneE164: FIND_MEMBER_PHONE_PLACEHOLDER }).ok, false);
+  assert.equal(discoverConnectionQuery({ phoneE164: "+15550000000" }).ok, true);
+  assert.equal(discoverConnectionQuery({ phoneE164: "+447700900123" }).ok, true);
+  assert.equal(discoverConnectionQuery({ phoneE164: "+380501234567" }).ok, true);
+  assert.equal(discoverConnectionQuery({ phoneE164: "5551234567" }).ok, false);
+  assert.equal(discoverConnectionQuery({ phoneE164: "+" }).ok, false);
 });

@@ -958,6 +958,18 @@ export async function fetchProductionAirports(
   );
 }
 
+/** The same lookup for any number of codes, in requests of at most 200 codes. */
+export async function fetchProductionAirportsInBatches(
+  codes: readonly string[],
+  options: ReadRequestOptions = {},
+): Promise<AirportRecord[]> {
+  const unique = [...new Set(codes.map((code) => code.trim().toUpperCase()).filter(Boolean))];
+  const batches: string[][] = [];
+  for (let index = 0; index < unique.length; index += 200) batches.push(unique.slice(index, index + 200));
+  const results = await Promise.all(batches.map((batch) => fetchProductionAirports(batch, options)));
+  return results.flat();
+}
+
 export async function fetchProductionAirportSearch(
   query: string,
   options: ReadRequestOptions = {},

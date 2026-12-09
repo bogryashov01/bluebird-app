@@ -93,7 +93,8 @@
         {
           "calendarPermission": "Allow Bluebird to add your confirmed flights to your calendar."
         }
-      ]
+      ],
+      "./plugins/withSceneLifecycle"
     ],
     "experiments": {
       "typedRoutes": true,

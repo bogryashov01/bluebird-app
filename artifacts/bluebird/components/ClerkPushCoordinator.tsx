@@ -22,10 +22,14 @@ import {
   requestClerkPushPermission,
   setClerkPushFocusPath,
   setClerkPushSession,
+  syncClerkPushTimeZoneIfChanged,
   syncClerkPushToken,
 } from '@/lib/clerkPushRuntime';
 import { joinFlightRefreshTargets } from '@/lib/joinFlightPresentation';
 import { publishMemberMessageHint } from '@/lib/memberMessageRealtime';
+
+/** Local-only zone check while the app stays active; it sends a request only when the zone changed. */
+export const PUSH_TIME_ZONE_CHECK_MS = 5 * 60 * 1000;
 
 function notificationPayload(response: Notifications.NotificationResponse): unknown {
   return response.notification.request.content.data ?? null;
@@ -92,11 +96,34 @@ export function ClerkPushCoordinator() {
       await requestClerkPushPermission();
       await syncClerkPushToken();
     })();
+    let zoneTimer: ReturnType<typeof setInterval> | null = null;
+    const stopZoneChecks = () => {
+      if (zoneTimer !== null) clearInterval(zoneTimer);
+      zoneTimer = null;
+    };
+    const startZoneChecks = () => {
+      stopZoneChecks();
+      zoneTimer = setInterval(() => { void syncClerkPushTimeZoneIfChanged(); }, PUSH_TIME_ZONE_CHECK_MS);
+    };
+    if (AppState.currentState !== 'background') startZoneChecks();
+    // Foreground re-reads permission, token and device zone; the sync posts only what changed.
     const subscription = AppState.addEventListener('change', (next) => {
-      if (next !== 'active') return;
+      if (next !== 'active') {
+        if (next === 'background') stopZoneChecks();
+        return;
+      }
+      startZoneChecks();
       void refreshClerkPushPermission().then(() => syncClerkPushToken());
     });
-    return () => subscription.remove();
+    // The device push token can rotate while the app runs: fetch the new Expo token and register it.
+    const tokenRotation = Notifications.addPushTokenListener(() => {
+      void syncClerkPushToken();
+    });
+    return () => {
+      stopZoneChecks();
+      subscription.remove();
+      tokenRotation.remove();
+    };
   }, [activeUserId, navigationReady]);
 
   const refreshFromPush = (payload: unknown) => {
@@ -179,7 +206,15 @@ export function ClerkPushCoordinator() {
         baseUrl: activeConfiguration.apiBaseUrl,
         getAccessToken: () => readToken.current(),
       }).then((allowed) => {
-        if (!allowed || navigationGeneration.current !== generation) return;
+        if (navigationGeneration.current !== generation) return;
+        if (!allowed) {
+          // e.g. a published flight that is no longer available: open Discover instead of nothing.
+          if (decision.unavailableHref) {
+            router.push(decision.unavailableHref);
+            Notifications.clearLastNotificationResponse();
+          }
+          return;
+        }
         router.push(href);
         Notifications.clearLastNotificationResponse();
       }).catch(() => undefined);

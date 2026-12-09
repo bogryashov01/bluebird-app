@@ -170,7 +170,7 @@ test("production flight ID reaches a read-only queue notice with no queue API ca
   const testId = await firstCard.getAttribute("data-testid");
   const flightId = Number(testId?.replace("production-flight-card-", ""));
   expect(Number.isSafeInteger(flightId)).toBe(true);
-  const search = page.getByPlaceholder("Search routes, airports, aircraft");
+  const search = page.getByPlaceholder("Search city, airport or state");
   await search.fill("DAL");
   await expect(firstCard).toBeVisible();
 
@@ -230,7 +230,7 @@ test("production flight ID reaches a read-only queue notice with no queue API ca
   await directPage.goto(appUrl(baseURL, `flight/${flightId}`));
   await expect(directPage.getByTestId("flight-detail-back")).toBeVisible();
   await directPage.getByTestId("flight-detail-back").click();
-  await expect(directPage.getByPlaceholder("Search routes, airports, aircraft")).toBeVisible();
+  await expect(directPage.getByPlaceholder("Search city, airport or state")).toBeVisible();
   await directPage.close();
   await page.goto(appUrl(baseURL, "flight/not-a-number"));
   await expect(page.getByText("Flight unavailable", { exact: true })).toBeVisible();

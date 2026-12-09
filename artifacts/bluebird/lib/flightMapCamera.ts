@@ -219,36 +219,81 @@ export function planFlightMapCameraUpdate(input: {
 }
 
 export interface FlightMapGestureTracker {
-  touchStart: () => void;
+  /** A finger went down. Pass the number of fingers now on the map when known. */
+  touchStart: (activeTouches?: number) => void;
   panDrag: () => void;
-  touchEnd: () => void;
+  /** A finger lifted. Pass the number of fingers still on the map when known. */
+  touchEnd: (activeTouches?: number) => void;
+  /** iOS cancels every touch at once: always releases the page scroll. */
+  touchCancel: () => void;
   isActive: () => boolean;
+  /** Clears the idle timer and releases the lock (map unmount). */
+  dispose: () => void;
 }
+
+/** A pan seen without any touch start releases the lock after this idle time. */
+export const FLIGHT_MAP_PAN_IDLE_RELEASE_MS = 400;
+
+interface GestureTrackerTimers {
+  setTimeout: (callback: () => void, ms: number) => unknown;
+  clearTimeout: (handle: unknown) => void;
+}
+
+const DEFAULT_TIMERS: GestureTrackerTimers = {
+  setTimeout: (callback, ms) => setTimeout(callback, ms),
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
 
 /**
  * Tracks whether a finger is on the native map so the parent page can pause
- * scrolling. Touch start/end are balanced per finger; `onPanDrag` fires many
- * times per gesture and must only mark the gesture active, never stack depth.
+ * scrolling. `notify` runs only when the state flips, never per touch or per
+ * drag frame. Finger counts come from the touch events when available, so a
+ * two-finger pinch is released when both fingers lift; a cancel releases at
+ * once (one cancel event covers every finger). `onPanDrag` fires many times
+ * per gesture and only marks the gesture active; if no touch start was seen,
+ * an idle timer releases it, so page scroll can never stay locked.
  */
 export function createFlightMapGestureTracker(
   notify: (active: boolean) => void,
+  timers: GestureTrackerTimers = DEFAULT_TIMERS,
 ): FlightMapGestureTracker {
-  let depth = 0;
+  let touches = 0;
+  let active = false;
+  let idleTimer: unknown = null;
+
+  const clearIdle = () => {
+    if (idleTimer !== null) timers.clearTimeout(idleTimer);
+    idleTimer = null;
+  };
+  const setActive = (next: boolean) => {
+    if (active === next) return;
+    active = next;
+    notify(next);
+  };
+  const release = () => {
+    touches = 0;
+    clearIdle();
+    setActive(false);
+  };
+
   return {
-    touchStart: () => {
-      depth += 1;
-      if (depth === 1) notify(true);
+    touchStart: (activeTouches) => {
+      clearIdle();
+      touches = typeof activeTouches === 'number' && activeTouches > 0 ? activeTouches : touches + 1;
+      setActive(true);
     },
     panDrag: () => {
-      if (depth > 0) return;
-      depth = 1;
-      notify(true);
+      if (touches > 0) return;
+      setActive(true);
+      clearIdle();
+      idleTimer = timers.setTimeout(release, FLIGHT_MAP_PAN_IDLE_RELEASE_MS);
     },
-    touchEnd: () => {
-      if (depth === 0) return;
-      depth -= 1;
-      if (depth === 0) notify(false);
+    touchEnd: (activeTouches) => {
+      touches = typeof activeTouches === 'number' ? Math.max(0, activeTouches) : Math.max(0, touches - 1);
+      if (touches === 0) release();
     },
-    isActive: () => depth > 0,
+    touchCancel: release,
+    isActive: () => active,
+    dispose: release,
   };
 }

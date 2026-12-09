@@ -8,6 +8,10 @@
  *
  * Pinch zoom, one-finger pan, and double-tap zoom use the library defaults.
  * Camera auto-fits only on first open, flight-set change, or Reset route.
+ *
+ * Performance: the component is memoized and its marker props are stable, so
+ * unrelated Discover updates (countdown ticks, the page-scroll lock toggled on
+ * every touch) never re-render the map's markers during a gesture.
  */
 import React from 'react';
 import {
@@ -55,6 +59,10 @@ const SHOW_ROUTE_ENDPOINT_DIAGNOSTICS =
   typeof __DEV__ !== 'undefined' &&
   __DEV__ &&
   process.env.EXPO_PUBLIC_FLIGHT_MAP_ENDPOINT_DEBUG === '1';
+
+// Stable marker props: a new object per render would update every native marker.
+const CENTER_ANCHOR = { x: 0.5, y: 0.5 } as const;
+const LABEL_ANCHOR = { x: 0.5, y: 0 } as const;
 
 const INITIAL_REGION: Region = {
   latitude: 39.5,
@@ -165,7 +173,7 @@ function MapChromeControls({
   );
 }
 
-export default function FlightMap({ flights, airports, onMapGestureActive }: Props) {
+function FlightMap({ flights, airports, onMapGestureActive }: Props) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
@@ -210,6 +218,8 @@ export default function FlightMap({ flights, airports, onMapGestureActive }: Pro
     });
   }
   const gestureTracker = gestureTrackerRef.current;
+  // Unmounting mid-gesture (view switch, new results) must not leave page scroll locked.
+  React.useEffect(() => () => gestureTracker.dispose(), [gestureTracker]);
 
   const airportsByCode = React.useMemo(
     () => new Map(airports.map((airport) => [airport.code, airport])),
@@ -276,7 +286,16 @@ export default function FlightMap({ flights, airports, onMapGestureActive }: Pro
         touched.set(toCode, { airport: to, flight });
       }
     }
-    return [...touched.entries()];
+    // Coordinates and callout text computed once per data change, not per render.
+    return [...touched.entries()].map(([code, { airport, flight }]) => [code, {
+      airport,
+      flight,
+      coordinate: airportMapCoordinate(airport),
+      description: [
+        airport.city,
+        airport.tz ? `Time zone: ${airport.tz}` : null,
+      ].filter(Boolean).join(' · '),
+    }] as const);
   }, [routes, airportsByCode]);
 
   const applyFit = React.useCallback(() => {
@@ -344,8 +363,12 @@ export default function FlightMap({ flights, airports, onMapGestureActive }: Pro
     map.animateToRegion(next, 0);
   };
 
-  const endGesture = (_event?: GestureResponderEvent) => {
-    gestureTracker.touchEnd();
+  // Finger counts come from the event, so a pinch releases only when both lift.
+  const startGesture = (event: GestureResponderEvent) => {
+    gestureTracker.touchStart(event.nativeEvent.touches?.length);
+  };
+  const endGesture = (event: GestureResponderEvent) => {
+    gestureTracker.touchEnd(event.nativeEvent.touches?.length);
   };
 
   return (
@@ -353,9 +376,9 @@ export default function FlightMap({ flights, airports, onMapGestureActive }: Pro
       style={[styles.container, { height: mapHeight }]}
       testID="flight-map"
       onLayout={onMapLayout}
-      onTouchStart={gestureTracker.touchStart}
+      onTouchStart={startGesture}
       onTouchEnd={endGesture}
-      onTouchCancel={endGesture}
+      onTouchCancel={gestureTracker.touchCancel}
     >
       <MapView
         ref={mapRef}
@@ -397,7 +420,7 @@ export default function FlightMap({ flights, airports, onMapGestureActive }: Pro
               ))}
               <Marker
                 coordinate={mid}
-                anchor={{ x: 0.5, y: 0.5 }}
+                anchor={CENTER_ANCHOR}
                 tracksViewChanges={false}
                 zIndex={2}
                 onPress={() => goTo(flight.id)}
@@ -407,11 +430,10 @@ export default function FlightMap({ flights, airports, onMapGestureActive }: Pro
             </React.Fragment>
           );
         })}
-        {routeAirports.map(([code, { airport, flight }]) => {
+        {routeAirports.map(([code, { airport, flight, coordinate, description }]) => {
           // Dot is a separate marker with center anchor so the route meets the
           // geographic center. The label is a second marker offset below —
           // never bundled into the same view (that was shifting the anchor).
-          const coordinate = airportMapCoordinate(airport);
           return (
             <React.Fragment key={code}>
               <Marker
@@ -420,10 +442,7 @@ export default function FlightMap({ flights, airports, onMapGestureActive }: Pro
                 tracksViewChanges={false}
                 zIndex={3}
                 title={airport.name}
-                description={[
-                  airport.city,
-                  airport.tz ? `Time zone: ${airport.tz}` : null,
-                ].filter(Boolean).join(' · ')}
+                description={description}
                 onPress={() => goTo(flight.id)}
               >
                 <View
@@ -433,7 +452,7 @@ export default function FlightMap({ flights, airports, onMapGestureActive }: Pro
               </Marker>
               <Marker
                 coordinate={coordinate}
-                anchor={{ x: 0.5, y: 0 }}
+                anchor={LABEL_ANCHOR}
                 tracksViewChanges={false}
                 zIndex={4}
                 onPress={() => goTo(flight.id)}
@@ -480,6 +499,8 @@ export default function FlightMap({ flights, airports, onMapGestureActive }: Pro
     </View>
   );
 }
+
+export default React.memo(FlightMap);
 
 const styles = StyleSheet.create({
   container: { marginHorizontal: 20, marginBottom: 20, borderRadius: 18, overflow: 'hidden' },

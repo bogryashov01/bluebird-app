@@ -22,15 +22,20 @@ import {
   PUSH_REGISTRATION_FAILED,
   PUSH_REGISTRATION_REGISTERED,
   PUSH_REGISTRATION_WAITING,
+  readDeviceTimeZone,
   resolveExpoProjectId,
   shouldOfferNotificationSettings,
   shouldPromptForPushPermission,
-  shouldRegisterPushToken,
   shouldRevokeHeldPushToken,
   syncHeldPushRegistration,
   type HeldPushRegistration,
   type PushPermissionState,
 } from '@/lib/clerkPushNotifications';
+import {
+  initialPushRegistrationState,
+  needsPushRegistration,
+  syncPushRegistration,
+} from '@/lib/clerkPushRegistrationSync';
 
 export type ClerkPushUiState = {
   permission: PushPermissionState | 'checking';
@@ -49,9 +54,13 @@ let presentedIds: string[] = [];
 let promptAttempted = false;
 let promptInFlight = false;
 let tokenRetrieval: Promise<void> | null = null;
+let syncRequestedDuringRetrieval = false;
+let registrationInFlight: Promise<unknown> | null = null;
 let foregroundConfigured = false;
 let held: HeldPushRegistration | null = null;
-let registeredToken: { clerkUserId: string; token: string } | null = null;
+// In memory only: the first sync of every launch (including the first launch
+// after an app update) registers the token with the current device zone.
+let registrationState = initialPushRegistrationState();
 let deliveryStatus: 'disabled' | 'registered' | 'unavailable' = 'disabled';
 let focusPath: string | null = null;
 let accessTokenReader: () => Promise<string | null> = async () => null;
@@ -214,49 +223,67 @@ async function retrieveTokenForCurrentAccount(): Promise<void> {
     token,
   });
   held = registration.held;
+  const target = held
+    ? { clerkUserId: held.clerkUserId, token: held.token, timeZone: readDeviceTimeZone() }
+    : null;
   if (
     registrationPlan.status === 'ready' &&
-    held &&
-    shouldRegisterPushToken({
-      enabled: true,
-      clerkUserId: held.clerkUserId,
-      token: held.token,
-      registeredUserId: registeredToken?.clerkUserId ?? null,
-      registeredToken: registeredToken?.token ?? null,
-    }) &&
-    session.clerkUserId === held.clerkUserId
+    target &&
+    session.clerkUserId === target.clerkUserId &&
+    needsPushRegistration(registrationState, target)
   ) {
-    const requestedUserId = held.clerkUserId;
-    const requestedToken = held.token;
+    const requestedUserId = target.clerkUserId;
     const configuration = getMainBluebirdApiConfigurationOrNull();
     if (!configuration) {
       deliveryStatus = 'unavailable';
     } else {
-      try {
-        const result = await registerClerkPushToken({
+      // The reader belongs to the account this request was planned for. After a
+      // switch it returns no JWT, so a stale request can never authenticate as
+      // (and register this device under) the next account.
+      const reader = accessTokenReader;
+      const getAccessToken = () => (session.clerkUserId === requestedUserId ? reader() : Promise.resolve(null));
+      const isCurrent = (owner: { clerkUserId: string; token: string }) =>
+        session.clerkUserId === owner.clerkUserId && held?.token === owner.token;
+      const run = syncPushRegistration(registrationState, target, {
+        register: ({ token, timeZone }) => registerClerkPushToken({
           enabled: true,
           nativeAuthTest: false,
           environment: configuration.environment,
           baseUrl: configuration.apiBaseUrl,
-          token: requestedToken,
-          getAccessToken: accessTokenReader,
-        });
-        if (session.clerkUserId === requestedUserId && held?.token === requestedToken) {
-          if (result.kind === 'registered') {
-            registeredToken = { clerkUserId: requestedUserId, token: requestedToken };
-            deliveryStatus = 'registered';
-          } else if (result.kind !== 'disabled') {
-            // Clear so the next foreground sync retries (expired/rejected tokens).
-            registeredToken = null;
-            deliveryStatus = 'unavailable';
-          }
+          token,
+          timeZone,
+          getAccessToken,
+        }),
+        isCurrent,
+      });
+      registrationInFlight = run;
+      try {
+        const { state, outcome } = await run;
+        if (outcome !== 'stale') {
+          registrationState = state;
+          if (outcome === 'registered') deliveryStatus = 'registered';
+          // A failure keeps the previous record, so the next launch, foreground or zone check retries.
+          if (outcome === 'failed') deliveryStatus = 'unavailable';
         }
       } catch {
         if (session.clerkUserId === requestedUserId) deliveryStatus = 'unavailable';
+      } finally {
+        if (registrationInFlight === run) registrationInFlight = null;
       }
     }
   }
   publish(permission);
+}
+
+/**
+ * Cheap local check while the app stays active: syncs only when the device zone
+ * differs from the zone this launch registered. No network request otherwise.
+ */
+export function syncClerkPushTimeZoneIfChanged(): Promise<void> {
+  if (!held || session.clerkUserId !== held.clerkUserId) return Promise.resolve();
+  const target = { clerkUserId: held.clerkUserId, token: held.token, timeZone: readDeviceTimeZone() };
+  if (!needsPushRegistration(registrationState, target)) return Promise.resolve();
+  return syncClerkPushToken();
 }
 
 export async function refreshClerkPushPermission(): Promise<void> {
@@ -303,12 +330,16 @@ export async function revokeHeldClerkPushToken(
   reader: () => Promise<string | null> = accessTokenReader,
 ): Promise<void> {
   const current = held;
+  const pendingRegistration = registrationInFlight;
   held = null;
-  registeredToken = null;
+  registrationState = { ...registrationState, record: null };
   deliveryStatus = 'disabled';
   if (!current || !registrationEnabled()) return;
   const configuration = getMainBluebirdApiConfigurationOrNull();
   if (!configuration) return;
+  // Let a registration that was already sent finish first, so the DELETE cannot
+  // overtake it and leave the token registered to the signed-out account.
+  if (pendingRegistration) await pendingRegistration.catch(() => undefined);
   try {
     await revokeClerkPushToken({
       enabled: true,
@@ -366,9 +397,17 @@ export function setClerkPushSession(input: {
 
 export async function syncClerkPushToken(): Promise<void> {
   if (!session.ready || !session.signedIn) return;
-  if (tokenRetrieval) return tokenRetrieval;
+  if (tokenRetrieval) {
+    // A zone or token change during a sync runs one more sync afterwards, not a parallel one.
+    syncRequestedDuringRetrieval = true;
+    return tokenRetrieval;
+  }
   tokenRetrieval = retrieveTokenForCurrentAccount().finally(() => {
     tokenRetrieval = null;
+    if (syncRequestedDuringRetrieval) {
+      syncRequestedDuringRetrieval = false;
+      void syncClerkPushToken();
+    }
   });
   return tokenRetrieval;
 }

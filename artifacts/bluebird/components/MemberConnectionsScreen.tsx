@@ -34,7 +34,12 @@ import {
   type ConnectionRelationship,
   type OutgoingConnectionRequest,
 } from '@/lib/memberConnections';
-import { discoveredStateFromDiscoveryMember, presentDiscoveredMember } from '@/lib/memberConnectPresentation';
+import {
+  discoveredStateFromDiscoveryMember,
+  FIND_MEMBER_PHONE_HINT,
+  FIND_MEMBER_PHONE_PLACEHOLDER,
+  presentDiscoveredMember,
+} from '@/lib/memberConnectPresentation';
 import {
   advanceMemberSafetyHandoff,
   blockedMembersAfterUnblock,
@@ -243,6 +248,10 @@ export function MemberConnectionsScreen({ showBack = false }: { showBack?: boole
     connections.clearDiscovery();
     setFindOpen(true);
   };
+  const phoneFieldProps = phonePlusPrefixFieldProps(phone, (value) => { setPhone(value); setPhoneError(null); });
+  // Untouched, the field is empty so the international placeholder shows; focus adds the "+".
+  const findMemberPhoneFieldProps = { ...phoneFieldProps, value: phone === '' ? '' : phoneFieldProps.value };
+
   const searchByPhone = () => {
     const query = discoverConnectionQuery({ phoneE164: phone });
     if (!query.ok) {
@@ -566,12 +575,16 @@ export function MemberConnectionsScreen({ showBack = false }: { showBack?: boole
           <Pressable accessibilityLabel="Close find member" style={styles.backdrop} onPress={() => setFindOpen(false)} />
           <View testID="member-connections-find-sheet" style={[styles.dialog, { backgroundColor: colors.offWhite, borderColor: colors.border }]}>
             <Text style={[styles.sheetTitle, { color: colors.textOnSurface }]}>Find Member</Text>
-            <Text style={[styles.meta, { color: colors.mutedForegroundLight }]}>Search by phone number.</Text>
+            <Text testID="member-connections-phone-hint" style={[styles.meta, { color: colors.mutedForegroundLight }]}>
+              {FIND_MEMBER_PHONE_HINT}
+            </Text>
             <ThemedTextInput
-              {...phonePlusPrefixFieldProps(phone, (value) => { setPhone(value); setPhoneError(null); })}
+              {...findMemberPhoneFieldProps}
               autoCorrect={false}
               textContentType="telephoneNumber"
-              placeholder="+15551234567"
+              accessibilityLabel="Phone number"
+              accessibilityHint={FIND_MEMBER_PHONE_HINT}
+              placeholder={FIND_MEMBER_PHONE_PLACEHOLDER}
               placeholderTextColor={colors.mutedForegroundLight}
               testID="member-connections-phone"
               style={[styles.search, { color: colors.textOnSurface, backgroundColor: colors.surface }]}

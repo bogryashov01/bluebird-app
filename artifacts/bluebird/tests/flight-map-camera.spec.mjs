@@ -8,6 +8,7 @@ import {
   collectFlightMapFitCoordinates,
   coordinatesEqual,
   createFlightMapGestureTracker,
+  FLIGHT_MAP_PAN_IDLE_RELEASE_MS,
   flightMapFitEdgePadding,
   flightMapSelectionKey,
   isValidMapCoordinate,
@@ -284,5 +285,116 @@ assert.ok(
   mapNative.indexOf("if (!hasRoutes) setMapReady(false)") < mapNative.indexOf("if (routes.length === 0) {"),
   "readiness reset effect must run before the empty-routes early return",
 );
+
+// Map gestures: the page-scroll lock must flip once per gesture, follow the real
+// finger count, and never stay stuck (a stuck lock disables page scrolling).
+{
+  const fakeTimers = () => {
+    const pending = new Map();
+    let next = 1;
+    return {
+      setTimeout: (callback, ms) => { const id = next++; pending.set(id, { callback, ms }); return id; },
+      clearTimeout: (id) => { pending.delete(id); },
+      flush: () => { for (const [id, { callback }] of [...pending]) { pending.delete(id); callback(); } },
+      size: () => pending.size,
+      delays: () => [...pending.values()].map(({ ms }) => ms),
+    };
+  };
+
+  // Two-finger pinch: the lock is released only when both fingers lift.
+  {
+    const events = [];
+    const tracker = createFlightMapGestureTracker((active) => events.push(active), fakeTimers());
+    tracker.touchStart(1);
+    tracker.touchStart(2);
+    for (let i = 0; i < 60; i += 1) tracker.panDrag();
+    tracker.touchEnd(1);
+    assert.equal(tracker.isActive(), true, "one finger still on the map");
+    tracker.touchEnd(0);
+    assert.equal(tracker.isActive(), false);
+    assert.deepEqual(events, [true, false], "notify only when the state flips, never per drag frame");
+  }
+
+  // A cancel covers every finger at once: a cancelled pinch never leaves scroll locked.
+  {
+    const events = [];
+    const tracker = createFlightMapGestureTracker((active) => events.push(active), fakeTimers());
+    tracker.touchStart(1);
+    tracker.touchStart(2);
+    tracker.touchCancel();
+    assert.equal(tracker.isActive(), false);
+    // The next ordinary gesture locks and releases normally.
+    tracker.touchStart(1);
+    tracker.touchEnd(0);
+    assert.deepEqual(events, [true, false, true, false]);
+  }
+
+  // A pan seen without any touch start is released after the idle timeout.
+  {
+    const events = [];
+    const timers = fakeTimers();
+    const tracker = createFlightMapGestureTracker((active) => events.push(active), timers);
+    tracker.panDrag();
+    tracker.panDrag();
+    assert.equal(tracker.isActive(), true);
+    assert.equal(timers.size(), 1, "one idle timer, re-armed by each drag frame");
+    assert.deepEqual(timers.delays(), [FLIGHT_MAP_PAN_IDLE_RELEASE_MS]);
+    timers.flush();
+    assert.equal(tracker.isActive(), false);
+    assert.deepEqual(events, [true, false]);
+    // While a finger is down, drag frames never arm the idle release.
+    tracker.touchStart(1);
+    tracker.panDrag();
+    assert.equal(timers.size(), 0);
+    tracker.touchEnd(0);
+  }
+
+  // Unmounting mid-gesture releases the lock and clears the timer.
+  {
+    const events = [];
+    const timers = fakeTimers();
+    const tracker = createFlightMapGestureTracker((active) => events.push(active), timers);
+    tracker.touchStart(1);
+    tracker.dispose();
+    assert.equal(tracker.isActive(), false);
+    assert.deepEqual(events, [true, false]);
+    tracker.panDrag();
+    tracker.dispose();
+    assert.equal(timers.size(), 0);
+  }
+}
+
+// The map is memoized with stable props, so Discover updates during a gesture
+// (scroll-lock toggles, countdown ticks) do not re-render its markers.
+assert.match(mapNative, /export default React\.memo\(FlightMap\);/);
+assert.match(mapNative, /onTouchStart=\{startGesture\}/);
+assert.match(mapNative, /onTouchCancel=\{gestureTracker\.touchCancel\}/);
+assert.match(mapNative, /gestureTracker\.touchStart\(event\.nativeEvent\.touches\?\.length\)/);
+assert.match(mapNative, /React\.useEffect\(\(\) => \(\) => gestureTracker\.dispose\(\), \[gestureTracker\]\)/);
+assert.match(mapNative, /anchor=\{CENTER_ANCHOR\}/);
+assert.match(mapNative, /anchor=\{LABEL_ANCHOR\}/);
+{
+  const diagnosticsStart = mapNative.indexOf("{SHOW_ROUTE_ENDPOINT_DIAGNOSTICS && routes.map");
+  assert.ok(diagnosticsStart > 0);
+  const inlineAnchors = [...mapNative.matchAll(/anchor=\{\{/g)].map((match) => match.index);
+  assert.ok(
+    inlineAnchors.every((index) => index > diagnosticsStart),
+    "no per-render anchor objects outside the dev-only diagnostics markers",
+  );
+}
+assert.match(mapNative, /description=\{description\}/);
+assert.match(discover, /onViewChange=\{onViewChange\}/);
+assert.match(discover, /onMapRetry=\{onMapRetry\}/);
+assert.match(discover, /onStateLookupRetry=\{onStateLookupRetry\}/);
+assert.match(discover, /mapAirports=\{airportQuery\.data \?\? NO_AIRPORTS\}/);
+assert.match(discover, /const filters = React\.useMemo<FlightFilter\[\]>/);
+assert.doesNotMatch(discover, /<DiscoverHeader[\s\S]*?=\{\(\S*\) =>[\s\S]*?\/>/, "no inline callbacks into the memoized header");
+// A background airport refresh keeps the map mounted (no camera reset); only the
+// first load shows the spinner or error.
+assert.match(discover, /const mapAirportsLoading = airportQuery\.data === undefined && airportQuery\.isFetching;/);
+assert.match(discover, /const mapAirportsError = airportQuery\.data === undefined && airportQuery\.isError;/);
+assert.doesNotMatch(discover, /mapLoading=\{airportQuery\.isFetching\}/);
+const useColorsSource = readFileSync(resolve(projectRoot, "hooks/useColors.ts"), "utf8");
+assert.match(useColorsSource, /return useMemo\(\(\) => \{[\s\S]*\}, \[scheme\]\);/, "one colors object per scheme");
 
 console.log("Flight map camera tests passed.");

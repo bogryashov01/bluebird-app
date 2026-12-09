@@ -330,7 +330,7 @@ test("Clerk push registration does not call the legacy JWT endpoint or persist t
   assert.match(screen, /ClerkPushPermissionStatus/);
   assert.match(readFileSync(resolve(projectRoot, "components/ClerkTrips.tsx"), "utf8"), /params\.list === 'queues'/);
   assert.match(runtime, /planClerkPushRegistration/);
-  assert.match(runtime, /if \(tokenRetrieval\) return tokenRetrieval;/);
+  assert.match(runtime, /if \(tokenRetrieval\) \{\n\s*\/\/[^\n]*\n\s*syncRequestedDuringRetrieval = true;\n\s*return tokenRetrieval;/);
   assert.equal(runtime.match(/addNotificationResponseReceivedListener/g), null);
   const coordinatorListeners = coordinator.match(/addNotificationResponseReceivedListener/g);
   assert.equal(coordinatorListeners?.length, 1);
@@ -408,7 +408,8 @@ test("Clerk push registration does not call the legacy JWT endpoint or persist t
   }
   assert.equal(registration.includes("platform"), false);
   assert.equal(registration.includes("userId"), false);
-  assert.match(registration, /JSON\.stringify\(\{ token: accepted \}\)/);
+  assert.match(registration, /const body: \{ token: string; timeZone\?: string \} = \{ token: accepted \};/);
+  assert.match(registration, /JSON\.stringify\(body\)/);
   assert.match(runtime, /registerClerkPushToken/);
   assert.match(runtime, /revokeHeldClerkPushToken/);
   assert.match(coordinator, /confirmClerkPushDestination/);

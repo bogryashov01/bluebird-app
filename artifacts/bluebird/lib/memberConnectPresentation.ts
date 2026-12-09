@@ -4,6 +4,11 @@ import type {
   ConnectionStatus,
 } from '@/lib/memberConnections';
 
+/** Find Member helper text, exactly as the customer requested it. */
+export const FIND_MEMBER_PHONE_HINT = 'Search by phone number including country code.';
+/** An international example; the field still sends `+` and digits only (E.164). */
+export const FIND_MEMBER_PHONE_PLACEHOLDER = '+1 (555) 000-0000';
+
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 const DAY_MS = 86_400_000;

@@ -56,6 +56,43 @@ export function planClerkPushRegistration(input: {
   };
 }
 
+/** POST /me/push-tokens accepts an optional IANA zone of at most 100 characters. */
+export const PUSH_TIME_ZONE_MAX_LENGTH = 100;
+const IANA_TIME_ZONE = /^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*$/;
+/**
+ * JavaScript engines report "UTC" when they cannot determine the system zone,
+ * so these values cannot be told apart from a fallback and are never sent.
+ * Omitting timeZone keeps whatever the server already stored.
+ */
+const UNRELIABLE_TIME_ZONES = new Set(['UTC', 'ETC/UTC', 'GMT', 'ETC/GMT', 'UCT', 'ETC/UCT', 'ZULU', 'ETC/ZULU', 'UNIVERSAL', 'ETC/UNIVERSAL']);
+
+/** A valid IANA zone the engine itself accepts, or null. Never guesses a replacement. */
+export function acceptPushTimeZone(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  if (value.length === 0 || value.length > PUSH_TIME_ZONE_MAX_LENGTH || value.trim() !== value) return null;
+  if (!IANA_TIME_ZONE.test(value) || UNRELIABLE_TIME_ZONES.has(value.toUpperCase())) return null;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+  } catch {
+    return null;
+  }
+  return value;
+}
+
+/**
+ * The device's current system zone from the JavaScript engine (no location
+ * permission or GPS). Null when detection fails; callers omit the field.
+ */
+export function readDeviceTimeZone(
+  resolve: () => unknown = () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+): string | null {
+  try {
+    return acceptPushTimeZone(resolve());
+  } catch {
+    return null;
+  }
+}
+
 export function shouldRegisterPushToken(input: {
   enabled: boolean;
   clerkUserId: string | null;
@@ -234,6 +271,7 @@ export type ClerkPushHref =
   | { pathname: '/flight/policy-review'; params: { legId: string } }
   | { pathname: '/(tabs)/membership' }
   | { pathname: '/(tabs)/connections' }
+  | { pathname: '/(tabs)/discover' }
   | { pathname: '/flight/queue-status'; params: { flightId: string } }
   | { pathname: '/flight/winner'; params: { flightId: string } }
   | { pathname: '/messages/[conversationId]'; params: { conversationId: string } };
@@ -273,7 +311,12 @@ export type ClerkPushAccountCheck =
   | { kind: 'winner'; flightId: number };
 
 export type ClerkPushResolution =
-  | { href: ClerkPushHref; accountCheck: ClerkPushAccountCheck }
+  | {
+    href: ClerkPushHref;
+    accountCheck: ClerkPushAccountCheck;
+    /** Where to go when the account check cannot confirm the destination (e.g. a flight that is no longer available). */
+    unavailableHref?: ClerkPushHref;
+  }
   | { reason: 'unknown-type' | 'missing-identifier' | 'invalid-route' | 'account-mismatch' | 'unsupported-message' };
 
 const VERSIONED_EVENTS = {
@@ -305,6 +348,11 @@ function versionedRoute(
   event: VersionedEvent,
   navigation: Record<string, unknown>,
 ): ClerkPushResolution {
+  // Aggregated flight.published (several new flights) opens the Discover tab.
+  // Only this event may use it; Discover needs no account-specific read.
+  if (event === 'flight.published' && navigation.screen === 'discover') {
+    return sessionRoute({ pathname: '/(tabs)/discover' });
+  }
   const screen = VERSIONED_EVENTS[event];
   if (navigation.screen !== screen) return { reason: 'invalid-route' };
   if (screen === 'messages') {
@@ -347,6 +395,8 @@ function versionedRoute(
   return {
     href: { pathname: '/flight/[id]', params: { id: flightId } },
     accountCheck: { kind: 'flight', flightId: numericFlightId },
+    // A newly published flight may already be taken or withdrawn: show what is available instead.
+    ...(event === 'flight.published' ? { unavailableHref: { pathname: '/(tabs)/discover' } as const } : {}),
   };
 }
 
@@ -558,6 +608,7 @@ export type PushNavigationDecision = {
   href: ClerkPushHref | null;
   accountCheck: ClerkPushAccountCheck | null;
   outcome: 'navigated' | 'pending' | 'duplicate' | 'ignored' | 'account-mismatch';
+  unavailableHref?: ClerkPushHref;
 };
 
 function responseId(value: unknown): string | null {
@@ -617,13 +668,16 @@ export function considerPushResponse(input: {
     return navigationDecision(consumed, queue(), null, null, 'pending');
   }
   consumed.add(id);
-  return navigationDecision(
-    consumed,
-    input.queued?.responseId === id ? null : input.queued,
-    resolved.href,
-    resolved.accountCheck,
-    'navigated',
-  );
+  return {
+    ...navigationDecision(
+      consumed,
+      input.queued?.responseId === id ? null : input.queued,
+      resolved.href,
+      resolved.accountCheck,
+      'navigated',
+    ),
+    ...(resolved.unavailableHref ? { unavailableHref: resolved.unavailableHref } : {}),
+  };
 }
 
 export function flushQueuedPushResponse(input: {
